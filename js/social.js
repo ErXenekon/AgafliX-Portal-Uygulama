@@ -3010,11 +3010,59 @@
     }
   }
 
+  /* ==================== BİLDİRİMLER (yalnız Android uygulamasında) ==================== */
+  // Eklentisiz eski APK'da ve tarayıcıda hiçbir şey yapmaz. Her tür Android ayarlarından ayrı susturulur.
+  const PUSH_KANALLAR = [['sohbet', 'Sohbet', 4], ['etiket', 'Etiketlemeler', 4], ['duyuru', 'Duyurular', 4], ['video', 'Yeni videolar', 3], ['etkinlik', 'Etkinlik hatırlatmaları', 4]];
+  const PUSH_SAYFALAR = ['page-chat', 'page-announcements', 'page-videos', 'page-calendar'];
+  const pushEklentisi = () => window.Capacitor?.Plugins?.PushNotifications;
+  let pushUid; // ilk çalışmada undefined: çıkış yapılmış cihazın kaydı da silinsin
+  let pushSira = Promise.resolve(); // hızlı çıkış/girişte işler sırayla yürür, eskisi yenisini ezmez
+
+  function pushDinle() {
+    const Push = pushEklentisi();
+    if (!Push) return;
+    const uyar = err => console.warn('Bildirim:', err);
+    Push.addListener('registration', ({ value }) => {
+      if (!isApproved()) return;
+      pb.send('/api/agaflix/push-token', { method: 'POST', body: { token: value } }).catch(uyar);
+    });
+    Push.addListener('registrationError', uyar);
+    // Bildirimden soğuk açılışta da çalışsın diye oturumdan bağımsız
+    Push.addListener('pushNotificationActionPerformed', ({ notification }) => {
+      const page = notification?.data?.page;
+      if (PUSH_SAYFALAR.includes(page)) showPage(page);
+    });
+  }
+
+  function syncPush() {
+    const Push = pushEklentisi();
+    if (!Push) return;
+    const uid = isApproved() ? currentUser().id : null;
+    if (uid === pushUid) return; // onChange profil kaydında da tetiklenir
+    pushUid = uid;
+    pushSira = pushSira.then(async () => {
+      if (uid !== pushUid) return;
+      if (!uid) {
+        if (!localStorage.getItem('push_kayit')) return;
+        await Push.unregister(); // FCM jetonu ölür; sunucu UNREGISTERED alınca siler
+        localStorage.removeItem('push_kayit');
+        return;
+      }
+      let { receive } = await Push.checkPermissions();
+      if (receive === 'prompt' || receive === 'prompt-with-rationale') ({ receive } = await Push.requestPermissions());
+      if (receive !== 'granted' || uid !== pushUid) return;
+      await Promise.all(PUSH_KANALLAR.map(([id, name, importance]) => Push.createChannel({ id, name, importance })));
+      localStorage.setItem('push_kayit', '1');
+      await Push.register();
+    }).catch(err => console.warn('Bildirim kurulamadı:', err));
+  }
+
   /* ==================== BAŞLATMA & OTURUM DİNLEYİCİSİ ==================== */
 
   pb.authStore.onChange(() => {
     syncUnread();
     syncWatched();
+    syncPush();
     updateNavAuth();
     refreshActiveSocialUI();
   });
@@ -3024,6 +3072,8 @@
     updateNavAuth();
     syncUnread();
     syncWatched();
+    pushDinle();
+    syncPush();
     renderHomeAnnouncementBar();
 
     // Oturum varsa sunucudan onay/rol bilgisini tazele
