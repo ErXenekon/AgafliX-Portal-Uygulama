@@ -94,6 +94,11 @@
     return Boolean(u && u.role === 'admin');
   }
 
+  function isFounder() {
+    const u = currentUser();
+    return Boolean(u && u.founder === true);
+  }
+
   function relativeTime(isoStr) {
     if (!isoStr) return '';
     const d = new Date(isoStr);
@@ -456,11 +461,11 @@
     try {
       const u = await pb.collection('users').getOne(userId, { requestKey: null });
       if (!slot.isConnected) return;
-      const role = u.role === 'admin' ? 'admin' : (u.approved ? 'approved' : 'pending');
+      const role = u.role === 'admin' || u.founder ? 'admin' : (u.approved ? 'approved' : 'pending');
       slot.innerHTML = `
         ${avatarHTML(u, 'avatar-lg')}
         <h3 class="popup-title">${escapeHTML(u.name || 'Üye')}</h3>
-        <span class="social-role-badge ${role}">${{ admin: 'Admin', approved: 'Üye', pending: 'Onay bekliyor' }[role]}</span>
+        <span class="social-role-badge ${role}">${u.founder ? 'Kurucu' : { admin: 'Admin', approved: 'Üye', pending: 'Onay bekliyor' }[role]}</span>
         ${u.bio ? `<p class="profile-bio">${formatMultiline(u.bio)}</p>` : ''}
       `;
     } catch (err) {
@@ -736,8 +741,8 @@
       return;
     }
 
-    const roleLabel = isAdmin() ? 'Admin' : (isApproved() ? 'Üye' : 'Onay bekliyor');
-    const roleCls = isAdmin() ? 'admin' : (isApproved() ? 'approved' : 'pending');
+    const roleLabel = isFounder() ? 'Kurucu' : isAdmin() ? 'Admin' : (isApproved() ? 'Üye' : 'Onay bekliyor');
+    const roleCls = isAdmin() || isFounder() ? 'admin' : (isApproved() ? 'approved' : 'pending');
 
     menu.innerHTML = `
       <div class="nav-acc-menu-head">
@@ -2490,23 +2495,24 @@
         : members.map(u => {
             const isSelf = Boolean(me && u.id === me.id);
             const uIsAdmin = u.role === 'admin';
+            const toggleBtn = isFounder() ? `
+                    <button class="btn btn-secondary btn-sm" data-u-toggle-admin="${escapeHTML(u.id)}" data-u-role="${escapeHTML(u.role || '')}">
+                      ${uIsAdmin ? 'Adminliği al' : 'Admin yap'}
+                    </button>` : '';
+            const unapproveBtn = isFounder() || !(uIsAdmin || u.founder) ? `
+                    <button class="btn btn-danger btn-sm" data-u-unapprove="${escapeHTML(u.id)}">Onayı kaldır</button>` : '';
             return `
               <div class="admin-row">
                 <div class="admin-row-info">
                   <div class="admin-row-title-line">
                     <strong>${escapeHTML(u.name || 'İsimsiz')}</strong>
-                    <span class="social-role-badge ${uIsAdmin ? 'admin' : 'approved'}">${uIsAdmin ? 'Admin' : 'Üye'}</span>
+                    <span class="social-role-badge ${uIsAdmin || u.founder ? 'admin' : 'approved'}">${u.founder ? 'Kurucu' : uIsAdmin ? 'Admin' : 'Üye'}</span>
                     ${isSelf ? `<span class="admin-self-tag">(Sen)</span>` : ''}
                   </div>
                   ${u.email ? `<span class="admin-row-sub">${escapeHTML(u.email)}</span>` : ''}
                 </div>
                 <div class="admin-row-actions">
-                  ${isSelf ? `<span class="admin-row-sub">Kendi hesabın</span>` : `
-                    <button class="btn btn-secondary btn-sm" data-u-toggle-admin="${escapeHTML(u.id)}" data-u-role="${escapeHTML(u.role || '')}">
-                      ${uIsAdmin ? 'Adminliği al' : 'Admin yap'}
-                    </button>
-                    <button class="btn btn-danger btn-sm" data-u-unapprove="${escapeHTML(u.id)}">Onayı kaldır</button>
-                  `}
+                  ${isSelf ? `<span class="admin-row-sub">Kendi hesabın</span>` : (toggleBtn + unapproveBtn || '<span class="admin-row-sub">Yalnız kurucu değiştirebilir</span>')}
                 </div>
               </div>
             `;
@@ -2575,7 +2581,7 @@
           if (me && uid === me.id) return;
           setStatusMsg(msgEl, '');
           try {
-            await pb.collection('users').update(uid, { approved: false });
+            await pb.collection('users').update(uid, { approved: false, ...(isFounder() && { role: '' }) }); // admin kuralları yalnız role bakar
             setStatusMsg(msgEl, 'Kullanıcının onayı kaldırıldı.', 'success');
           } catch (err) {
             setStatusMsg(msgEl, formatError(err, 'Onay kaldırılamadı.'), 'error');
