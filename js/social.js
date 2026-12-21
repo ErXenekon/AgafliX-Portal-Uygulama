@@ -1740,7 +1740,49 @@
         pb.authStore.clear();
       });
     }
+
+    checkAppUpdate();
   });
+
+  /* ==================== UYGULAMA GÜNCELLEME (yalnız Android uygulamasında) ==================== */
+  // Sunucudaki /surum.json'daki versionCode, kurulu APK'nınkinden büyükse şerit gösterir.
+  // Sessiz kurulum Android'de mümkün değil; kullanıcı indirip "Yükle"ye basar.
+  async function checkAppUpdate() {
+    const cap = window.Capacitor;
+    if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+    try {
+      const res = await fetch('/surum.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) return;
+      const latest = await res.json();
+      const P = cap.Plugins || {};
+      // İlk APK (1.0) App eklentisi içermiyordu: onu sürüm 1 say
+      const current = P.App ? Number((await P.App.getInfo()).build) : 1;
+      if (!(Number(latest.versionCode) > current)) return;
+      if (sessionStorage.getItem('update_dismissed') === String(latest.versionCode)) return;
+
+      const bar = document.createElement('div');
+      bar.className = 'app-update-bar';
+      bar.innerHTML = `
+        <div class="app-update-text">
+          <strong>Yeni sürüm var (${escapeHTML(latest.versionName || '')})</strong>
+          <span>${escapeHTML(latest.notes || '')}</span>
+        </div>
+        ${P.Browser
+          ? '<button class="btn btn-primary btn-sm" id="app-update-go">Güncelle</button>'
+          : '<span class="app-update-manual">Yeni APK\'yı gruptan alıp kur</span>'}
+        <button class="app-update-close" id="app-update-close" aria-label="Kapat">✕</button>`;
+      document.body.appendChild(bar);
+      document.getElementById('app-update-close').onclick = () => {
+        sessionStorage.setItem('update_dismissed', String(latest.versionCode));
+        bar.remove();
+      };
+      const go = document.getElementById('app-update-go');
+      // Tarayıcıda açılınca Android indirir; indirme bitince bildirimden "Yükle"
+      if (go) go.onclick = () => P.Browser.open({ url: location.origin + '/AgafliX.apk?v=' + latest.versionCode });
+    } catch (e) {
+      console.warn('Güncelleme kontrolü başarısız', e);
+    }
+  }
 
   /* ==================== GLOBAL DIŞA AKTARIM ==================== */
   window.escapeHTML = escapeHTML;
