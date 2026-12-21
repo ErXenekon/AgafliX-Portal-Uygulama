@@ -4,6 +4,7 @@
 
 const pages = document.querySelectorAll('.page');
 const navBtns = document.querySelectorAll('.nav-btn[data-page]');
+const bottomNavBtns = document.querySelectorAll('.bnav-btn[data-page]');
 
 let selectedProdId = AGAFLIX_DATA.productions[0]?.id || null;
 let activeSeriesFilter = 'Tümü';
@@ -42,6 +43,11 @@ function showPage(pageId) {
 
   pages.forEach(p => p.classList.toggle('active', p.id === pageId));
   navBtns.forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
+  bottomNavBtns.forEach(b => {
+    b.classList.toggle('active', b.dataset.page === pageId);
+    if (b.dataset.page === pageId) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   // Mobilde yatay kayan menüde seçili sekme görünür kalsın
   document.querySelector(`.nav-btn[data-page="${pageId}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -67,7 +73,7 @@ function showPage(pageId) {
   if (pageId === 'page-admin' && typeof initAdminPage === 'function') initAdminPage();
 }
 
-navBtns.forEach(btn => {
+[...navBtns, ...bottomNavBtns].forEach(btn => {
   btn.addEventListener('click', () => showPage(btn.dataset.page));
 });
 

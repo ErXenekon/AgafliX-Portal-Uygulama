@@ -13,6 +13,7 @@
   // Aktif realtime abonelikleri
   let unsubComments = null;
   let unsubChat = null;
+  let unsubReactions = null;
   let unsubAnnouncements = null;
 
   // Video yorum modalı durumu
@@ -21,7 +22,8 @@
 
   // Sohbet durumu
   let chatMessagesCache = [];
-  let chatInitialized = false;
+  let chatGen = 0; // sayfadan çıkınca artar; bekleyen istek/abonelikler eskidiğini buradan anlar
+  const CHAT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
 
   // Admin durumu
   let adminActiveTab = 'pending';
@@ -455,7 +457,7 @@
     `;
   }
 
-  function toggleAccountMenu() {
+  function toggleAccountMenu(fromBottom) {
     const u = currentUser();
     if (!u) {
       openAuthModal('login');
@@ -490,7 +492,9 @@
 
     // Konumlandır
     const accBtn = document.getElementById('nav-account-btn');
-    if (accBtn) {
+    menu.classList.toggle('from-bottom', fromBottom === true);
+    menu.style.top = menu.style.right = '';
+    if (accBtn && fromBottom !== true) {
       const rect = accBtn.getBoundingClientRect();
       menu.style.top = `${rect.bottom + 8}px`;
       menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
@@ -512,6 +516,10 @@
         toggleAccountMenu();
       });
     }
+    document.getElementById('bnav-profile')?.addEventListener('click', e => {
+      e.stopPropagation();
+      toggleAccountMenu(true);
+    });
     document.addEventListener('click', e => {
       const menu = document.getElementById('nav-account-menu');
       const accBtnEl = document.getElementById('nav-account-btn');
@@ -678,7 +686,9 @@
     if (nextPageId !== 'page-chat') {
       safeUnsub(unsubChat);
       unsubChat = null;
-      chatInitialized = false;
+      safeUnsub(unsubReactions);
+      unsubReactions = null;
+      chatGen++;
     }
     if (nextPageId !== 'page-announcements') {
       safeUnsub(unsubAnnouncements);
@@ -867,23 +877,37 @@
 
   /* ==================== SOHBET SAYFASI ==================== */
 
+  function chatAuthor(m) {
+    return (m.expand && m.expand.user && m.expand.user.name) ? m.expand.user.name : 'Üye';
+  }
+
+  function chatSnippet(text) {
+    return String(text || '').replace(/\s+/g, ' ').slice(0, 120);
+  }
+
   function chatBubbleHTML(m, prevUserId) {
     const u = currentUser();
     const isMine = Boolean(u && m.user === u.id);
     const sameAuthor = prevUserId && prevUserId === m.user;
-    const author = (m.expand && m.expand.user && m.expand.user.name) ? m.expand.user.name : 'Üye';
     const canDelete = Boolean(u && (isMine || isAdmin()));
+    const orig = m.replyTo && m.expand && m.expand.replyTo;
 
     return `
       <div class="chat-row ${isMine ? 'mine' : 'other'} ${sameAuthor ? 'grouped' : ''}" data-msg-id="${escapeHTML(m.id)}" data-user-id="${escapeHTML(m.user)}">
+        <div class="chat-actions">
+          <button type="button" class="chat-act chat-extra" data-reply title="Yanıtla" aria-label="Yanıtla">↩</button>
+          <button type="button" class="chat-act chat-extra" data-react title="Tepki ekle" aria-label="Tepki ekle" aria-expanded="false">☺</button>
+          ${canDelete ? `<button type="button" class="chat-act chat-del-btn" data-del-msg="${escapeHTML(m.id)}" title="Mesajı sil">Sil</button>` : ''}
+        </div>
         <div class="chat-bubble">
-          ${!isMine && !sameAuthor ? `<div class="chat-author">${escapeHTML(author)}</div>` : ''}
+          ${!isMine && !sameAuthor ? `<div class="chat-author">${escapeHTML(chatAuthor(m))}</div>` : ''}
+          ${orig ? `<button type="button" class="chat-quote" data-quote="${escapeHTML(orig.id)}"><strong>${escapeHTML(chatAuthor(orig))}</strong><span>${escapeHTML(chatSnippet(orig.text))}</span></button>` : ''}
           <div class="chat-text">${formatMultiline(m.text)}</div>
           <div class="chat-meta">
             <span class="chat-time">${escapeHTML(formatChatTime(m.created))}</span>
-            ${canDelete ? `<button class="chat-del-btn" data-del-msg="${escapeHTML(m.id)}" title="Mesajı sil">Sil</button>` : ''}
           </div>
         </div>
+        <div class="chat-reactions"></div>
       </div>
     `;
   }
@@ -894,7 +918,10 @@
 
     safeUnsub(unsubChat);
     unsubChat = null;
-    chatInitialized = true;
+    safeUnsub(unsubReactions);
+    unsubReactions = null;
+    const gen = ++chatGen;
+    const alive = () => gen === chatGen;
 
     if (!currentUser() || !isApproved()) {
       renderAuthGate(root);
@@ -902,7 +929,7 @@
     }
 
     root.innerHTML = `
-      <div class="chat-shell">
+      <div class="chat-shell no-extras">
         <div id="chat-msg-bar" class="social-msg hidden"></div>
         <div class="chat-messages-wrap">
           <div id="chat-messages" class="chat-messages">
@@ -910,8 +937,12 @@
           </div>
           <button id="chat-new-btn" class="chat-new-btn hidden">Yeni mesaj ↓</button>
         </div>
+        <div id="chat-reply-bar" class="chat-reply-bar hidden">
+          <div class="chat-reply-text" aria-live="polite"><strong id="chat-reply-author"></strong><span id="chat-reply-snippet"></span></div>
+          <button type="button" id="chat-reply-cancel" class="chat-reply-cancel" aria-label="Yanıtı iptal et">✕</button>
+        </div>
         <form id="chat-form" class="chat-input-bar">
-          <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Mesaj yaz... (Enter: gönder, Shift+Enter: satır)"></textarea>
+          <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Mesaj yaz..."></textarea>
           <button type="submit" class="btn btn-primary btn-sm chat-send-btn" id="chat-send-btn">Gönder</button>
         </form>
       </div>
@@ -923,6 +954,13 @@
     const formEl = document.getElementById('chat-form');
     const inputEl = document.getElementById('chat-input');
     const sendBtn = document.getElementById('chat-send-btn');
+    const replyBar = document.getElementById('chat-reply-bar');
+    const replyCancel = document.getElementById('chat-reply-cancel');
+
+    const reactions = new Map(); // tepki id -> { message, user, emoji, name }
+    const pendingReactions = new Set();
+    let replyTarget = null;
+    let extras = false;
 
     const isNearBottom = () => {
       if (!listEl) return true;
@@ -935,11 +973,15 @@
       newBtn?.classList.add('hidden');
     };
 
+    let atBottom = true;
     listEl.addEventListener('scroll', () => {
-      if (isNearBottom()) {
+      atBottom = isNearBottom();
+      if (atBottom) {
         newBtn?.classList.add('hidden');
       }
     });
+    // Klavye açılınca liste kısalır: en alttaysak son mesaj görünür kalsın
+    new ResizeObserver(() => { if (atBottom) scrollToBottom(); }).observe(listEl);
 
     newBtn.addEventListener('click', scrollToBottom);
 
@@ -948,6 +990,7 @@
     listEl.addEventListener('touchstart', e => {
       const row = e.target.closest('.chat-row');
       if (!row) return;
+      if (e.target.closest('button')) return;
       pressTimer = setTimeout(() => {
         listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
           if (r !== row) r.classList.remove('show-actions');
@@ -958,6 +1001,146 @@
     const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
     listEl.addEventListener('touchend', clearPress);
     listEl.addEventListener('touchmove', clearPress);
+    listEl.addEventListener('touchcancel', clearPress);
+
+    const rowOf = id => listEl.querySelector(`[data-msg-id="${CSS.escape(id)}"]`);
+
+    const setReply = id => {
+      const m = id && chatMessagesCache.find(x => x.id === id);
+      replyTarget = m ? m.id : null;
+      replyBar.classList.toggle('hidden', !m);
+      if (!m) return;
+      document.getElementById('chat-reply-author').textContent = chatAuthor(m);
+      document.getElementById('chat-reply-snippet').textContent = chatSnippet(m.text);
+    };
+    // mousedown engellenince textarea odağı (ve mobil klavye) kaybolmaz, dokunuş boşa gitmez
+    [sendBtn, replyCancel].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+    replyCancel.addEventListener('click', () => { setReply(null); inputEl.focus(); });
+
+    const renderReactions = mid => {
+      const box = rowOf(mid)?.querySelector('.chat-reactions');
+      if (!box) return;
+      const wasNear = isNearBottom();
+      const focused = box.contains(document.activeElement) ? document.activeElement.dataset.emoji : null;
+      const uid = currentUser()?.id;
+      const list = [...reactions.values()].filter(r => r.message === mid);
+      box.innerHTML = CHAT_EMOJIS.map(emoji => {
+        const who = list.filter(r => r.emoji === emoji);
+        if (!who.length) return '';
+        const mine = who.some(r => r.user === uid);
+        const names = escapeHTML(who.map(r => r.name).join(', '));
+        return `<button type="button" class="chat-chip ${mine ? 'mine' : ''}" data-emoji="${emoji}" aria-pressed="${mine}" title="${names}" aria-label="${emoji} ${who.length}: ${names}">${emoji} <span>${who.length}</span></button>`;
+      }).join('');
+      if (focused) box.querySelector(`[data-emoji="${focused}"]`)?.focus({ preventScroll: true });
+      if (wasNear) scrollToBottom();
+    };
+
+    const addReaction = r => {
+      if (!r || !r.id || reactions.has(r.id)) return;
+      const u = currentUser();
+      const name = r.expand?.user?.name || (u && r.user === u.id && u.name) || 'Üye';
+      reactions.set(r.id, { message: r.message, user: r.user, emoji: r.emoji, name });
+      renderReactions(r.message);
+    };
+
+    const removeReaction = id => {
+      const r = reactions.get(id);
+      if (!r) return;
+      reactions.delete(id);
+      renderReactions(r.message);
+    };
+
+    const toggleReaction = async (mid, emoji) => {
+      const u = currentUser();
+      const key = `${mid} ${emoji}`;
+      if (!u || pendingReactions.has(key)) return;
+      pendingReactions.add(key);
+      const mine = [...reactions].find(([, r]) => r.message === mid && r.user === u.id && r.emoji === emoji);
+      try {
+        if (mine) {
+          try {
+            await pb.collection('reactions').delete(mine[0]);
+          } catch (err) {
+            if (err.status !== 404) throw err;
+          }
+          removeReaction(mine[0]);
+        } else {
+          addReaction(await pb.collection('reactions').create({ message: mid, user: u.id, emoji }, { expand: 'user' }));
+        }
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Tepki kaydedilemedi.'), 'error');
+      } finally {
+        pendingReactions.delete(key);
+      }
+    };
+
+    const removeMessage = id => {
+      rowOf(id)?.remove();
+      chatMessagesCache = chatMessagesCache.filter(x => x.id !== id);
+      listEl.querySelectorAll(`[data-quote="${CSS.escape(id)}"]`).forEach(q => q.remove());
+      if (replyTarget === id) setReply(null);
+    };
+
+    const closePicker = () => {
+      const picker = listEl.querySelector('.chat-picker');
+      if (!picker) return;
+      const btn = picker.parentElement.querySelector('[data-react]');
+      btn?.setAttribute('aria-expanded', 'false');
+      if (picker.contains(document.activeElement)) btn?.focus({ preventScroll: true });
+      picker.remove();
+    };
+
+    // Akış içinde açılır, böylece kaydırma kutusunda kırpılmaz
+    const openPicker = row => {
+      const wasOpen = row.querySelector('.chat-picker');
+      closePicker();
+      if (wasOpen) return;
+      row.insertAdjacentHTML('beforeend', `<div class="chat-picker" role="group" aria-label="Tepki seç">${CHAT_EMOJIS.map(em => `<button type="button" data-pick data-emoji="${em}" aria-label="${em} tepkisi">${em}</button>`).join('')}</div>`);
+      row.querySelector('[data-react]').setAttribute('aria-expanded', 'true');
+      const picker = row.querySelector('.chat-picker');
+      const over = picker.getBoundingClientRect().bottom - listEl.getBoundingClientRect().bottom;
+      if (over > 0) listEl.scrollTop += over + 8;
+      picker.querySelector('button').focus({ preventScroll: true });
+    };
+
+    const showOriginal = id => {
+      const row = rowOf(id);
+      if (!row) return;
+      const top = row.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      listEl.scrollTo({ top: listEl.scrollTop + top - (listEl.clientHeight - row.offsetHeight) / 2, behavior: reduce ? 'auto' : 'smooth' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 1600);
+    };
+
+    listEl.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closePicker();
+    });
+
+    listEl.addEventListener('click', e => {
+      const row = e.target.closest('.chat-row');
+      listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
+        if (r !== row) r.classList.remove('show-actions');
+      });
+      const btn = e.target.closest('button');
+      if (!row || !btn) {
+        if (!e.target.closest('.chat-picker')) closePicker();
+        return;
+      }
+      const mid = row.dataset.msgId;
+      if (btn.hasAttribute('data-react')) {
+        openPicker(row);
+        return;
+      }
+      if (btn.dataset.emoji) toggleReaction(mid, btn.dataset.emoji);
+      closePicker();
+      if (btn.hasAttribute('data-reply')) {
+        setReply(mid);
+        row.classList.remove('show-actions');
+        inputEl.focus();
+      }
+      if (btn.dataset.quote) showOriginal(btn.dataset.quote);
+    });
 
     // Mesaj silme
     listEl.addEventListener('click', async e => {
@@ -968,8 +1151,7 @@
       if (!ok) return;
       try {
         await pb.collection('messages').delete(mid);
-        listEl.querySelector(`[data-msg-id="${CSS.escape(mid)}"]`)?.remove();
-        chatMessagesCache = chatMessagesCache.filter(x => x.id !== mid);
+        removeMessage(mid);
       } catch (err) {
         setStatusMsg(msgBar, formatError(err, 'Mesaj silinemedi.'), 'error');
       }
@@ -999,7 +1181,7 @@
     const submitChat = async () => {
       setStatusMsg(msgBar, '');
       const text = inputEl.value.trim();
-      if (!text) return;
+      if (!text || sendBtn.disabled) return;
       if (text.length > 1000) {
         setStatusMsg(msgBar, 'Mesaj en fazla 1000 karakter olabilir.', 'error');
         return;
@@ -1008,11 +1190,13 @@
       if (!u) return;
 
       sendBtn.disabled = true;
+      const target = replyTarget;
       try {
         const created = await pb.collection('messages').create(
-          { user: u.id, text },
-          { expand: 'user' }
+          { user: u.id, text, ...(target && { replyTo: target }) },
+          { expand: 'user,replyTo.user' }
         );
+        if (replyTarget === target) setReply(null);
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage(created, true);
@@ -1042,13 +1226,23 @@
       inputEl.style.height = `${Math.min(inputEl.scrollHeight, 120)}px`;
     });
 
+    // Migration henüz çalışmadıysa reactions koleksiyonu yoktur: düz sohbet devam eder
+    try {
+      await pb.collection('reactions').getList(1, 1);
+      extras = true;
+    } catch (err) {
+      console.warn('Sohbet yanıt/tepki kullanılamıyor:', err);
+    }
+    if (!alive()) return;
+    root.querySelector('.chat-shell').classList.toggle('no-extras', !extras);
+
     // Son 100 mesajı çek (eskiden yeniye çevir)
     try {
       const res = await pb.collection('messages').getList(1, 100, {
         sort: '-created',
-        expand: 'user'
+        expand: extras ? 'user,replyTo.user,reactions_via_message.user' : 'user'
       });
-      if (!chatInitialized) return;
+      if (!alive()) return;
       const items = res.items.slice().reverse();
       chatMessagesCache = items;
       if (items.length === 0) {
@@ -1060,10 +1254,11 @@
           prevUid = m.user;
           return html;
         }).join('');
+        items.forEach(m => m.expand?.reactions_via_message?.forEach(addReaction));
         scrollToBottom();
       }
     } catch (err) {
-      if (!chatInitialized) return;
+      if (!alive()) return;
       listEl.innerHTML = '';
       setStatusMsg(msgBar, formatError(err, 'Sohbet mesajları yüklenemedi.'), 'error');
     }
@@ -1073,23 +1268,39 @@
       const unsub = await pb.collection('messages').subscribe(
         '*',
         e => {
-          if (!chatInitialized) return;
+          if (!alive()) return;
           if (e.action === 'create' && e.record) {
             appendMessage(e.record, false);
           } else if (e.action === 'delete' && e.record) {
-            listEl.querySelector(`[data-msg-id="${CSS.escape(e.record.id)}"]`)?.remove();
-            chatMessagesCache = chatMessagesCache.filter(x => x.id !== e.record.id);
+            removeMessage(e.record.id);
           }
+        },
+        { expand: extras ? 'user,replyTo.user' : 'user' }
+      );
+      if (!alive()) {
+        safeUnsub(unsub);
+        return;
+      }
+      unsubChat = unsub;
+    } catch (err) {
+      console.warn('Sohbet realtime aboneliği başlatılamadı:', err);
+    }
+
+    if (!extras || !alive()) return;
+    try {
+      const unsub = await pb.collection('reactions').subscribe(
+        '*',
+        e => {
+          if (!alive() || !e.record) return;
+          if (e.action === 'create') addReaction(e.record);
+          else if (e.action === 'delete') removeReaction(e.record.id);
         },
         { expand: 'user' }
       );
-      if (chatInitialized) {
-        unsubChat = unsub;
-      } else {
-        safeUnsub(unsub);
-      }
+      if (alive()) unsubReactions = unsub;
+      else safeUnsub(unsub);
     } catch (err) {
-      console.warn('Sohbet realtime aboneliği başlatılamadı:', err);
+      console.warn('Tepki realtime aboneliği başlatılamadı:', err);
     }
   }
 
