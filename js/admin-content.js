@@ -143,6 +143,7 @@
       itemTitle: it => `${it.date || 'Tarih yok'} · ${it.title || 'Yeni Etkinlik'}`,
       sort: (a, b) => String(a.date || '').localeCompare(String(b.date || '')),
       fields: [
+        { k: 'id', label: 'ID', type: 'id', prefix: 'ev-' },
         { k: 'date', label: 'Tarih', type: 'date', required: true },
         {
           k: 'type',

@@ -346,6 +346,7 @@ function renderVideos() {
 }
 
 function bindVideoClicks(container) {
+  if (typeof applyWatchedTicks === 'function') applyWatchedTicks(container);
   container.querySelectorAll('.video-card[data-video-id]').forEach(card => {
     card.addEventListener('click', () => {
       const video = AGAFLIX_DATA.videos.find(v => v.id === card.dataset.videoId);
@@ -432,6 +433,7 @@ function openVideoDetailModal(v) {
       <button class="btn btn-secondary" id="modal-close-secondary">Kapat</button>
     </div>
 
+    <div id="video-marks" class="video-marks"></div>
     <div id="video-comments"></div>
   `;
 
@@ -445,6 +447,8 @@ function openVideoDetailModal(v) {
     showPage('page-tracker');
   });
   overlay.onclick = closePopup;
+
+  if (typeof renderVideoMarks === 'function') renderVideoMarks(document.getElementById('video-marks'), v.id);
 
   if (typeof renderVideoComments === 'function') {
     renderVideoComments(document.getElementById('video-comments'), v.id);
@@ -621,7 +625,7 @@ function openEventPopup(events, dateStr) {
 
   const extraHTML = events.length > 1
     ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-        ${events.slice(1).map(e => `<div style="font-size:0.85rem;color:var(--text-muted);margin-top:4px">+ ${esc(e.title)} (${esc(e.game)})</div>`).join('')}
+        ${events.slice(1).map((e, i) => `<div style="font-size:0.85rem;color:var(--text-muted);margin-top:4px">+ ${esc(e.title)} (${esc(e.game)})</div><div class="rsvp" data-rsvp="${i + 1}"></div>`).join('')}
        </div>`
     : '';
 
@@ -632,6 +636,7 @@ function openEventPopup(events, dateStr) {
     <div class="popup-meta">📅 ${esc(dateDisplay)}</div>
     <div class="popup-meta">🎮 Oynanacak Oyun: <strong style="color:var(--yellow)">${esc(ev.game)}</strong></div>
     <div class="popup-desc">${esc(ev.description).replace(/\r?\n/g, '<br>')}</div>
+    <div class="rsvp" data-rsvp="0"></div>
     ${extraHTML}
   `;
 
@@ -640,6 +645,8 @@ function openEventPopup(events, dateStr) {
 
   document.getElementById('popup-close-btn')?.addEventListener('click', closePopup);
   overlay.onclick = closePopup;
+
+  if (typeof renderEventRsvps === 'function') renderEventRsvps(popup, events, dateStr);
 }
 
 function closePopup() {

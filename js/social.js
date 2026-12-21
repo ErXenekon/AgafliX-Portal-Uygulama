@@ -213,7 +213,7 @@
     const modal = document.getElementById('social-modal');
     if (overlay) overlay.classList.remove('visible');
     if (modal) {
-      modal.classList.remove('visible');
+      modal.classList.remove('visible', 'photo-modal');
       modal.innerHTML = '';
       modal.onkeydown = null;
     }
@@ -469,20 +469,22 @@
   }
 
   // Telefon fotoğrafları 5 MB'ı aşabilir: yüklemeden önce en fazla 512 px'e küçült
-  async function resizeImage(file) {
+  async function resizeImage(file, max = 512) {
     const url = URL.createObjectURL(file);
     try {
       const img = new Image();
       img.src = url;
       await img.decode();
-      const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise(res => canvas.toBlob(res, 'image/webp', 0.85));
+      const encode = type => new Promise(res => canvas.toBlob(res, type, 0.85));
+      let blob = await encode('image/webp');
+      if (blob && blob.type !== 'image/webp') blob = await encode('image/jpeg'); // WebP üretemeyen tarayıcı PNG döndürür
       if (!blob) throw new Error('toBlob');
-      return new File([blob], `avatar.${blob.type.split('/')[1]}`, { type: blob.type });
+      return new File([blob], `foto.${blob.type.split('/')[1]}`, { type: blob.type });
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -809,6 +811,7 @@
     const commentsBox = document.getElementById('video-comments');
     if (popup && popup.classList.contains('visible') && commentsBox && activeCommentSlug) {
       renderVideoComments(commentsBox, activeCommentSlug);
+      renderVideoMarks(document.getElementById('video-marks'), activeCommentSlug);
     }
   }
 
@@ -954,6 +957,7 @@
       chatGen++;
     }
     if (nextPageId !== 'page-announcements') {
+      stopPolls();
       safeUnsub(unsubAnnouncements);
       unsubAnnouncements = null;
     }
@@ -1149,8 +1153,8 @@
     return (m.expand && m.expand.user && m.expand.user.name) ? m.expand.user.name : 'Üye';
   }
 
-  function chatSnippet(text) {
-    return String(text || '').replace(/\s+/g, ' ').slice(0, 120);
+  function chatSnippet(m) {
+    return String(m.text || (m.image ? '📷 Fotoğraf' : '')).replace(/\s+/g, ' ').slice(0, 120);
   }
 
   // Uzun ad önce denenir ("Ali Veli", "Ali"den önce)
@@ -1198,13 +1202,14 @@
         <div class="chat-actions">
           <button type="button" class="chat-act chat-extra" data-reply title="Yanıtla" aria-label="Yanıtla">↩</button>
           <button type="button" class="chat-act chat-extra" data-react title="Tepki ekle" aria-label="Tepki ekle" aria-expanded="false">☺</button>
-          <button type="button" class="chat-act" data-copy title="Kopyala" aria-label="Kopyala">⧉</button>
+          ${m.text ? `<button type="button" class="chat-act" data-copy title="Kopyala" aria-label="Kopyala">⧉</button>` : ''}
           ${canDelete ? `<button type="button" class="chat-act chat-del-btn" data-del-msg="${escapeHTML(m.id)}" title="Mesajı sil">Sil</button>` : ''}
         </div>
         <div class="chat-bubble">
           ${!isMine ? `<button type="button" class="chat-author author-btn" data-profile="${escapeHTML(m.user)}">${avatarHTML(m.expand?.user, 'avatar-sm')}<span>${escapeHTML(chatAuthor(m))}</span></button>` : ''}
-          ${orig ? `<button type="button" class="chat-quote" data-quote="${escapeHTML(orig.id)}"><strong>${escapeHTML(chatAuthor(orig))}</strong><span>${escapeHTML(chatSnippet(orig.text))}</span></button>` : ''}
-          <div class="chat-text">${mentionHTML(m.text, members.filter(x => mentions.includes(x.id)))}</div>
+          ${orig ? `<button type="button" class="chat-quote" data-quote="${escapeHTML(orig.id)}"><strong>${escapeHTML(chatAuthor(orig))}</strong><span>${escapeHTML(chatSnippet(orig))}</span></button>` : ''}
+          ${m.image ? `<button type="button" class="chat-photo" data-photo aria-label="Fotoğrafı büyüt"><img src="${escapeHTML(pb.files.getURL(m, m.image, { thumb: '480x0' }))}" alt="Fotoğraf" /></button>` : ''}
+          ${m.text ? `<div class="chat-text">${mentionHTML(m.text, members.filter(x => mentions.includes(x.id)))}</div>` : ''}
           <div class="chat-meta">
             <span class="chat-time">${escapeHTML(formatChatTime(m.created))}</span>
           </div>
@@ -1212,6 +1217,12 @@
         <div class="chat-reactions"></div>
       </div>
     `;
+  }
+
+  function openPhoto(m) {
+    const modal = openSheet(`<img class="photo-full" src="${escapeHTML(pb.files.getURL(m, m.image))}" alt="Fotoğraf" />`);
+    modal.classList.add('photo-modal');
+    modal.querySelector('.photo-full').addEventListener('click', closeSocialModal);
   }
 
   async function copyText(text) {
@@ -1263,7 +1274,14 @@
           <button type="button" id="chat-reply-cancel" class="chat-reply-cancel" aria-label="Yanıtı iptal et">✕</button>
         </div>
         <div id="chat-mentions" class="chat-mentions hidden" role="listbox" aria-label="Üye etiketle"></div>
+        <div id="chat-photo-bar" class="chat-reply-bar hidden">
+          <img id="chat-photo-preview" class="chat-photo-preview" alt="Gönderilecek fotoğraf" />
+          <span id="chat-photo-status" class="chat-photo-status" aria-live="polite"></span>
+          <button type="button" id="chat-photo-cancel" class="chat-reply-cancel" aria-label="Fotoğrafı kaldır">✕</button>
+        </div>
         <form id="chat-form" class="chat-input-bar">
+          <button type="button" id="chat-attach" class="chat-attach hidden" aria-label="Fotoğraf ekle" title="Fotoğraf ekle">📷</button>
+          <input type="file" id="chat-file" accept="image/*" class="hidden" />
           <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Mesaj yaz..." aria-controls="chat-mentions" aria-autocomplete="list"></textarea>
           <button type="submit" class="btn btn-primary btn-sm chat-send-btn" id="chat-send-btn">Gönder</button>
         </form>
@@ -1278,6 +1296,15 @@
     const sendBtn = document.getElementById('chat-send-btn');
     const replyBar = document.getElementById('chat-reply-bar');
     const replyCancel = document.getElementById('chat-reply-cancel');
+    const attachBtn = document.getElementById('chat-attach');
+    const fileEl = document.getElementById('chat-file');
+    const photoBar = document.getElementById('chat-photo-bar');
+    const photoPreview = document.getElementById('chat-photo-preview');
+    const photoStatus = document.getElementById('chat-photo-status');
+    const photoCancel = document.getElementById('chat-photo-cancel');
+    let pendingPhoto = null;
+    let preparing = false;
+    let longPressed = false;
 
     const reactions = new Map(); // tepki id -> { message, user, emoji, name }
     const pendingReactions = new Set();
@@ -1362,10 +1389,12 @@
     // Uzun basma (mobil) ile silme butonunu göster/gizle
     let pressTimer = null;
     listEl.addEventListener('touchstart', e => {
+      longPressed = false;
       const row = e.target.closest('.chat-row');
       if (!row) return;
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button:not(.chat-photo)')) return;
       pressTimer = setTimeout(() => {
+        longPressed = true;
         listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
           if (r !== row) r.classList.remove('show-actions');
         });
@@ -1385,10 +1414,10 @@
       replyBar.classList.toggle('hidden', !m);
       if (!m) return;
       document.getElementById('chat-reply-author').textContent = chatAuthor(m);
-      document.getElementById('chat-reply-snippet').textContent = chatSnippet(m.text);
+      document.getElementById('chat-reply-snippet').textContent = chatSnippet(m);
     };
     // mousedown engellenince textarea odağı (ve mobil klavye) kaybolmaz, dokunuş boşa gitmez
-    [sendBtn, replyCancel].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+    [sendBtn, replyCancel, attachBtn, photoCancel].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
     replyCancel.addEventListener('click', () => { setReply(null); inputEl.focus(); });
 
     const renderReactions = mid => {
@@ -1507,6 +1536,13 @@
         return;
       }
       const mid = row.dataset.msgId;
+      if (btn.hasAttribute('data-photo')) {
+        const m = chatMessagesCache.find(x => x.id === mid);
+        const held = longPressed; // uzun basma eylem düğmelerini açar, fotoğrafı değil
+        longPressed = false;
+        if (m && !held) openPhoto(m);
+        return;
+      }
       if (btn.dataset.profile) {
         openProfileCard(btn.dataset.profile);
         return;
@@ -1597,10 +1633,45 @@
     };
     document.addEventListener('visibilitychange', catchUp);
 
+    const clearPhoto = () => {
+      if (photoPreview.src) URL.revokeObjectURL(photoPreview.src);
+      photoPreview.removeAttribute('src');
+      pendingPhoto = null;
+      photoBar.classList.add('hidden');
+    };
+
+    attachBtn.addEventListener('click', () => fileEl.click());
+    photoCancel.addEventListener('click', () => { clearPhoto(); inputEl.focus(); });
+    fileEl.addEventListener('change', async () => {
+      const file = fileEl.files[0];
+      fileEl.value = '';
+      if (!file) return;
+      setStatusMsg(msgBar, '');
+      preparing = true;
+      attachBtn.disabled = photoCancel.disabled = sendBtn.disabled = true;
+      clearPhoto();
+      photoStatus.textContent = 'Fotoğraf hazırlanıyor...';
+      photoBar.classList.remove('hidden');
+      try {
+        const small = await resizeImage(file, 1600);
+        if (!alive()) return;
+        pendingPhoto = small;
+        photoPreview.src = URL.createObjectURL(small);
+        photoStatus.textContent = 'Fotoğraf hazır, istersen açıklama yaz';
+      } catch (err) {
+        clearPhoto();
+        setStatusMsg(msgBar, 'Bu fotoğraf açılamadı. JPEG, PNG veya WebP bir fotoğraf seç.', 'error');
+      } finally {
+        preparing = false;
+        attachBtn.disabled = photoCancel.disabled = sendBtn.disabled = false;
+      }
+    });
+
     const submitChat = async () => {
       setStatusMsg(msgBar, '');
       const text = inputEl.value.trim();
-      if (!text || sendBtn.disabled) return;
+      const photo = pendingPhoto;
+      if ((!text && !photo) || sendBtn.disabled || preparing) return;
       if (text.length > 1000) {
         setStatusMsg(msgBar, 'Mesaj en fazla 1000 karakter olabilir.', 'error');
         return;
@@ -1612,19 +1683,28 @@
       closeMentions();
       const target = replyTarget;
       const mentions = mentionedIds(text, members);
+      if (photo) {
+        sendBtn.textContent = 'Gönderiliyor...';
+        photoStatus.textContent = 'Fotoğraf gönderiliyor...';
+        attachBtn.disabled = photoCancel.disabled = true;
+      }
       try {
         const created = await pb.collection('messages').create(
-          { user: u.id, text, ...(target && { replyTo: target }), ...(mentions.length && { mentions }) },
+          { user: u.id, text, ...(target && { replyTo: target }), ...(mentions.length && { mentions }), ...(photo && { image: photo }) },
           { expand: 'user,replyTo.user' }
         );
         if (replyTarget === target) setReply(null);
         inputEl.value = '';
         inputEl.style.height = 'auto';
+        if (photo) clearPhoto();
         appendMessage(created, true);
       } catch (err) {
+        if (photo) photoStatus.textContent = 'Gönderilemedi, tekrar dene';
         setStatusMsg(msgBar, formatError(err, 'Mesaj gönderilemedi.'), 'error');
       } finally {
         sendBtn.disabled = false;
+        sendBtn.textContent = 'Gönder';
+        attachBtn.disabled = photoCancel.disabled = false;
         inputEl.focus();
       }
     };
@@ -1724,6 +1804,11 @@
     }
     if (!alive()) return;
     root.querySelector('.chat-shell').classList.toggle('no-extras', !extras);
+
+    // messages.image aynı migration'da eklendi: polls yoksa fotoğraf alanı da yoktur
+    pb.collection('polls').getList(1, 1, { fields: 'id', requestKey: null })
+      .then(() => { if (alive()) attachBtn.classList.remove('hidden'); })
+      .catch(() => {});
 
     try {
       const list = await pb.collection('users').getFullList({ filter: 'approved = true', sort: 'name', requestKey: null });
@@ -1890,8 +1975,10 @@
       <div id="announcements-list" class="ann-list">
         <div class="social-loading">Duyurular yükleniyor...</div>
       </div>
+      <section id="polls-section" class="polls hidden"></section>
     `;
 
+    initPolls(root.querySelector('#polls-section'));
     await loadAnnouncementsList();
 
     try {
@@ -1908,6 +1995,392 @@
       }
     } catch (err) {
       console.warn('Duyuru realtime aboneliği başlatılamadı:', err);
+    }
+  }
+
+  /* ==================== ANKETLER ==================== */
+
+  let pollGen = 0;
+  let pollUnsubs = [];
+  let pollTimer = null;
+
+  function stopPolls() {
+    pollGen++;
+    clearTimeout(pollTimer);
+    pollUnsubs.forEach(safeUnsub);
+    pollUnsubs = [];
+  }
+
+  function pollHTML(p, openNames) {
+    const me = currentUser()?.id;
+    const options = Array.isArray(p.options) ? p.options.slice(0, 10).map(String) : [];
+    const votes = (p.expand?.poll_votes_via_poll || []).filter(v => v.choice >= 0 && v.choice < options.length);
+    const mine = votes.find(v => v.user === me);
+    const names = i => votes.filter(v => v.choice === i).map(v => v.expand?.user?.name || 'Üye');
+    const canManage = p.user === me || isAdmin();
+    return `
+      <article class="ann-card poll-card" data-poll="${escapeHTML(p.id)}">
+        <h3 class="ann-title">${escapeHTML(p.question)}</h3>
+        <span class="ann-date">${escapeHTML(p.expand?.user?.name || 'Üye')} · ${votes.length} oy${p.closed ? ' · Kapandı' : ''}</span>
+        ${options.map((o, i) => {
+          const n = names(i).length;
+          const share = votes.length ? n / votes.length : 0;
+          return `<button type="button" class="poll-option ${mine?.choice === i ? 'mine' : ''}" data-choice="${i}" data-key="${escapeHTML(p.id)}-${i}" aria-pressed="${mine?.choice === i}" ${p.closed ? 'disabled' : ''}>
+            <span class="poll-bar" style="transform:scaleX(${share})"></span>
+            <span class="poll-label">${escapeHTML(o)}</span>
+            <span class="poll-count">${n} · %${Math.round(share * 100)}</span>
+          </button>`;
+        }).join('')}
+        ${votes.length ? `<details class="poll-voters" ${openNames.has(p.id) ? 'open' : ''}><summary>Oy verenler</summary>${options.map((o, i) => (names(i).length ? `<div><strong>${escapeHTML(o)}:</strong> ${escapeHTML(names(i).join(', '))}</div>` : '')).join('')}</details>` : ''}
+        ${canManage ? `<div class="poll-manage">
+          ${p.closed ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-close-poll>Anketi kapat</button>'}
+          <button type="button" class="btn btn-danger btn-sm" data-delete-poll>Sil</button>
+        </div>` : ''}
+      </article>
+    `;
+  }
+
+  async function initPolls(box) {
+    stopPolls();
+    const gen = pollGen;
+    const alive = () => gen === pollGen && box.isConnected;
+    let polls = [];
+    let seq = 0;
+    const busy = new Set();
+
+    const fetchPolls = () => pb.collection('polls').getList(1, 50, {
+      sort: '-created',
+      expand: 'user,poll_votes_via_poll.user',
+      requestKey: null
+    });
+
+    let first;
+    try {
+      first = await fetchPolls();
+    } catch (err) {
+      console.warn('Anketler kullanılamıyor:', err); // migration henüz çalışmadıysa bölüm gizli kalır
+      return;
+    }
+    if (!alive()) return;
+
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <div class="polls-head">
+        <h2 class="polls-title">Anketler</h2>
+        <button type="button" class="btn btn-secondary btn-sm" data-new aria-expanded="false">Yeni anket</button>
+      </div>
+      <div class="social-msg hidden" data-msg></div>
+      <form class="social-form ann-card hidden" novalidate>
+        <label class="social-field"><span>Soru</span><input type="text" name="question" maxlength="200" /></label>
+        <div class="poll-inputs" data-options></div>
+        <button type="button" class="btn btn-secondary btn-sm" data-add>+ Seçenek ekle</button>
+        <button type="submit" class="btn btn-primary btn-sm">Anketi aç</button>
+      </form>
+      <div class="ann-list" data-list></div>
+    `;
+    const msg = box.querySelector('[data-msg]');
+    const form = box.querySelector('form');
+    const optionsEl = box.querySelector('[data-options]');
+    const listEl = box.querySelector('[data-list]');
+    const newBtn = box.querySelector('[data-new]');
+    const addBtn = box.querySelector('[data-add]');
+
+    const render = () => {
+      const openNames = new Set([...listEl.querySelectorAll('details[open]')].map(d => d.closest('[data-poll]').dataset.poll));
+      const focused = listEl.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      listEl.innerHTML = polls.length ? polls.map(p => pollHTML(p, openNames)).join('') : '<div class="social-empty">Henüz anket yok.</div>';
+      if (focused) listEl.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    };
+
+    // Yalnız listeyi yeniler: yarım kalan form olduğu gibi durur
+    const reload = async () => {
+      const n = ++seq;
+      try {
+        const res = await fetchPolls();
+        if (!alive() || n !== seq) return;
+        polls = res.items;
+        render();
+      } catch (err) {
+        console.warn('Anketler yenilenemedi:', err);
+      }
+    };
+
+    const syncRows = () => {
+      const count = optionsEl.children.length;
+      addBtn.disabled = count >= 10;
+      optionsEl.querySelectorAll('input').forEach((input, i) => {
+        input.placeholder = `Seçenek ${i + 1}`;
+        input.setAttribute('aria-label', `Seçenek ${i + 1}`);
+      });
+      optionsEl.querySelectorAll('button').forEach(b => { b.disabled = count <= 2; });
+    };
+    const addRow = () => {
+      if (optionsEl.children.length >= 10) return;
+      optionsEl.insertAdjacentHTML('beforeend', '<div class="social-field poll-input"><input type="text" maxlength="80" /><button type="button" class="chat-reply-cancel" aria-label="Seçeneği kaldır">✕</button></div>');
+      syncRows();
+    };
+    const resetForm = () => {
+      form.reset();
+      optionsEl.innerHTML = '';
+      addRow();
+      addRow();
+    };
+    resetForm();
+
+    newBtn.addEventListener('click', () => {
+      const hidden = form.classList.toggle('hidden');
+      newBtn.setAttribute('aria-expanded', String(!hidden));
+      if (!hidden) form.elements.question.focus();
+    });
+    addBtn.addEventListener('click', () => {
+      addRow();
+      optionsEl.lastElementChild.querySelector('input').focus();
+    });
+    optionsEl.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      btn.parentElement.remove();
+      syncRows();
+    });
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      setStatusMsg(msg, '');
+      const question = form.elements.question.value.trim();
+      const options = [...new Set([...optionsEl.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean))];
+      if (!question || options.length < 2) {
+        setStatusMsg(msg, 'Bir soru ve en az 2 farklı seçenek yaz.', 'error');
+        return;
+      }
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      try {
+        await pb.collection('polls').create({ question, options, user: currentUser().id, closed: false });
+        resetForm();
+        form.classList.add('hidden');
+        newBtn.setAttribute('aria-expanded', 'false');
+        reload();
+      } catch (err) {
+        setStatusMsg(msg, formatError(err, 'Anket açılamadı.'), 'error');
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    listEl.addEventListener('click', async e => {
+      const btn = e.target.closest('button');
+      const card = btn?.closest('[data-poll]');
+      const poll = card && polls.find(p => p.id === card.dataset.poll);
+      const me = currentUser()?.id;
+      if (!poll || !me || busy.has(poll.id)) return;
+      busy.add(poll.id);
+      setStatusMsg(msg, '');
+      try {
+        if (btn.dataset.choice !== undefined) {
+          const choice = Number(btn.dataset.choice);
+          const mine = poll.expand?.poll_votes_via_poll?.find(v => v.user === me);
+          if (!mine) await pb.collection('poll_votes').create({ poll: poll.id, user: me, choice });
+          else if (mine.choice !== choice) await pb.collection('poll_votes').update(mine.id, { choice });
+        } else if (btn.hasAttribute('data-close-poll')) {
+          if (!await socialConfirm('Anketi Kapat', 'Kapatılan ankete oy verilemez. Devam edilsin mi?', 'Kapat')) return;
+          await pb.collection('polls').update(poll.id, { closed: true });
+        } else if (btn.hasAttribute('data-delete-poll')) {
+          if (!await socialConfirm('Anketi Sil', 'Anket ve tüm oylar silinecek.', 'Sil')) return;
+          await pb.collection('polls').delete(poll.id);
+        }
+        await reload();
+      } catch (err) {
+        setStatusMsg(msg, formatError(err, 'İşlem yapılamadı. Anket kapanmış olabilir.'), 'error');
+        reload();
+      } finally {
+        busy.delete(poll.id);
+      }
+    });
+
+    polls = first.items;
+    render();
+
+    for (const name of ['polls', 'poll_votes']) {
+      try {
+        const unsub = await pb.collection(name).subscribe('*', () => {
+          clearTimeout(pollTimer);
+          pollTimer = setTimeout(() => { if (alive()) reload(); }, 300);
+        });
+        if (alive()) pollUnsubs.push(unsub);
+        else safeUnsub(unsub);
+      } catch (err) {
+        console.warn('Anket realtime aboneliği başlatılamadı:', err);
+      }
+    }
+  }
+
+  /* ==================== ETKİNLİK KATILIMI ==================== */
+
+  const RSVP = { geliyorum: 'Geliyorum', belki: 'Belki', gelemiyorum: 'Gelemiyorum' };
+
+  // Admin panelinden eklenen etkinliklerde id var; eski/elle eklenenlerde tarih+başlık
+  const eventKey = ev => String(ev.id || `${ev.date}|${ev.title}`).slice(0, 100);
+
+  // Her kutu openEventPopup'taki data-rsvp="sıra" yuvasıdır. Başka pencere açılırsa
+  // kutular DOM'dan kopar; geç gelen cevap yeni pencereye yazamaz.
+  async function renderEventRsvps(popup, events, dateStr) {
+    const boxes = [...popup.querySelectorAll('[data-rsvp]')];
+    if (!boxes.length) return;
+    if (!isApproved()) {
+      boxes[0].innerHTML = '<p class="rsvp-note">Katılım durumunu görmek için onaylı üye girişi gerekir.</p>';
+      return;
+    }
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const past = String(dateStr) < today;
+    const keys = events.map(eventKey);
+    const me = currentUser().id;
+    let rows = [];
+    let busy = false;
+
+    const load = async () => {
+      rows = await pb.collection('event_rsvps').getFullList({
+        filter: keys.map(k => pb.filter('event = {:k}', { k })).join(' || '),
+        expand: 'user',
+        sort: 'created',
+        requestKey: null
+      });
+      boxes.forEach((box, i) => {
+        const here = rows.filter(r => r.event === keys[i]);
+        const mine = here.find(r => r.user === me);
+        const focused = box.contains(document.activeElement) ? document.activeElement.dataset.status : null;
+        box.innerHTML = `
+          ${past ? '' : `<div class="rsvp-buttons" role="group" aria-label="Katılım">${Object.entries(RSVP).map(([s, label]) => `<button type="button" class="chat-chip ${mine?.status === s ? 'mine' : ''}" data-status="${s}" aria-pressed="${mine?.status === s}">${label}</button>`).join('')}</div>`}
+          ${Object.entries(RSVP).map(([s, label]) => {
+            const names = here.filter(r => r.status === s).map(r => r.expand?.user?.name || 'Üye');
+            return names.length ? `<div class="rsvp-names"><strong>${label} (${names.length}):</strong> ${escapeHTML(names.join(', '))}</div>` : '';
+          }).join('')}
+          ${past && !here.length ? '<p class="rsvp-note">Katılım bildirilmemiş.</p>' : ''}
+          <div class="social-msg hidden" data-msg></div>
+        `;
+        if (focused) box.querySelector(`[data-status="${focused}"]`)?.focus({ preventScroll: true });
+      });
+    };
+
+    boxes.forEach((box, i) => box.addEventListener('click', async e => {
+      const status = e.target.closest('[data-status]')?.dataset.status;
+      if (!status || busy || past) return;
+      busy = true;
+      const col = pb.collection('event_rsvps');
+      try {
+        const mine = rows.find(r => r.event === keys[i] && r.user === me);
+        if (!mine) await col.create({ event: keys[i], user: me, status });
+        else if (mine.status === status) await col.delete(mine.id);
+        else await col.update(mine.id, { status });
+        await load();
+      } catch (err) {
+        await load().catch(() => {});
+        setStatusMsg(box.querySelector('[data-msg]'), formatError(err, 'Katılım kaydedilemedi.'), 'error');
+      } finally {
+        busy = false;
+      }
+    }));
+
+    try {
+      await load();
+    } catch (err) {
+      console.warn('Katılım kullanılamıyor:', err);
+    }
+  }
+
+  /* ==================== VİDEO BEĞENİ & İZLEDİM ==================== */
+
+  let watchedUid = null;
+  let watched = new Set();
+
+  function applyWatchedTicks(root = document) {
+    root.querySelectorAll('.video-card[data-video-id]').forEach(card => {
+      const tick = card.querySelector('.video-watched');
+      if (!watched.has(card.dataset.videoId)) tick?.remove();
+      else if (!tick) card.querySelector('.video-thumb-wrap')?.insertAdjacentHTML('beforeend', '<span class="video-watched">✓ İzledin</span>');
+    });
+  }
+
+  // Kendi işaretleri tek istekle alınır, kart başına istek yok
+  async function syncWatched() {
+    const uid = isApproved() ? currentUser().id : null;
+    if (uid === watchedUid) return;
+    watchedUid = uid;
+    watched = new Set();
+    applyWatchedTicks();
+    if (!uid) return;
+    try {
+      const rows = await pb.collection('video_marks').getFullList({
+        filter: pb.filter('user = {:u} && kind = "watched"', { u: uid }),
+        fields: 'video',
+        requestKey: null
+      });
+      if (uid !== watchedUid) return;
+      rows.forEach(r => watched.add(r.video));
+      applyWatchedTicks();
+    } catch (err) {
+      console.warn('İzlenen videolar alınamadı:', err);
+    }
+  }
+
+  async function renderVideoMarks(box, video) {
+    if (!box) return;
+    box.innerHTML = '';
+    box.onclick = null;
+    if (!isApproved()) return;
+    const me = currentUser().id;
+    let rows = [];
+    let busy = false;
+
+    const load = async () => {
+      rows = await pb.collection('video_marks').getFullList({
+        filter: pb.filter('video = {:v}', { v: video }),
+        expand: 'user',
+        sort: 'created',
+        requestKey: null
+      });
+      const of = kind => rows.filter(r => r.kind === kind);
+      const chip = (kind, label) => {
+        const mine = of(kind).some(r => r.user === me);
+        return `<button type="button" class="chat-chip ${mine ? 'mine' : ''}" data-kind="${kind}" aria-pressed="${mine}">${label} <span>${of(kind).length}</span></button>`;
+      };
+      const names = of('watched').map(r => r.expand?.user?.name || 'Üye');
+      const focused = box.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
+      box.innerHTML = `
+        <div class="rsvp-buttons">${chip('like', '👍 Beğen')}${chip('watched', '✓ İzledim')}</div>
+        ${names.length ? `<div class="rsvp-names"><strong>İzleyenler:</strong> ${escapeHTML(names.join(', '))}</div>` : ''}
+        <div class="social-msg hidden" data-msg></div>
+      `;
+      if (focused) box.querySelector(`[data-kind="${focused}"]`)?.focus({ preventScroll: true });
+      if (watchedUid === me) {
+        if (of('watched').some(r => r.user === me)) watched.add(video);
+        else watched.delete(video);
+        applyWatchedTicks();
+      }
+    };
+
+    box.onclick = async e => { // onclick: oturum değişince aynı kutu yeniden çizilebilir
+      const kind = e.target.closest('[data-kind]')?.dataset.kind;
+      if (!kind || busy) return;
+      busy = true;
+      const col = pb.collection('video_marks');
+      try {
+        const mine = rows.find(r => r.kind === kind && r.user === me);
+        if (mine) await col.delete(mine.id);
+        else await col.create({ video, user: me, kind });
+        await load();
+      } catch (err) {
+        await load().catch(() => {});
+        setStatusMsg(box.querySelector('[data-msg]'), formatError(err, 'Kaydedilemedi.'), 'error');
+      } finally {
+        busy = false;
+      }
+    };
+
+    try {
+      await load();
+    } catch (err) {
+      console.warn('Video işaretleri kullanılamıyor:', err);
     }
   }
 
@@ -2541,6 +3014,7 @@
 
   pb.authStore.onChange(() => {
     syncUnread();
+    syncWatched();
     updateNavAuth();
     refreshActiveSocialUI();
   });
@@ -2549,6 +3023,7 @@
     bindNavAccount();
     updateNavAuth();
     syncUnread();
+    syncWatched();
     renderHomeAnnouncementBar();
 
     // Oturum varsa sunucudan onay/rol bilgisini tazele
@@ -2608,6 +3083,9 @@
   window.loadVideosFromServer = loadVideosFromServer;
   window.loadContentFromServer = loadContentFromServer;
   window.renderVideoComments = renderVideoComments;
+  window.renderVideoMarks = renderVideoMarks;
+  window.renderEventRsvps = renderEventRsvps;
+  window.applyWatchedTicks = applyWatchedTicks;
   window.unsubscribeVideoComments = unsubscribeVideoComments;
   window.leaveSocialPages = leaveSocialPages;
   window.initChatPage = initChatPage;
