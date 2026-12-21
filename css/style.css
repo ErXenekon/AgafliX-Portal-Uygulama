@@ -787,7 +787,8 @@ a {
   height: 100%;
   border-radius: 999px;
   background: var(--text-dim);
-  transition: width 0.5s ease;
+  transform-origin: left;
+  transition: transform 0.5s ease;
 }
 
 .stage-row.done .stage-mini-fill {
@@ -3142,9 +3143,19 @@ a {
 .wrapped-summary-stat-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--accent, var(--yellow));
   border-radius: 16px;
   padding: 18px;
+  position: relative;
+  overflow: hidden;
+}
+
+.wrapped-summary-stat-card::before,
+.agalar-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--accent, var(--yellow));
 }
 
 .wrapped-summary-stat-card strong {
@@ -3604,15 +3615,17 @@ a {
 .agalar-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--member-accent, var(--yellow));
   border-radius: var(--radius-lg);
   overflow: hidden;
+  position: relative;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
   animation: wrappedPopIn 0.45s ease backwards;
 }
+
+.agalar-card::before { background: var(--member-accent, var(--yellow)); z-index: 1; }
 
 .agalar-card:hover {
   transform: translateY(-4px);

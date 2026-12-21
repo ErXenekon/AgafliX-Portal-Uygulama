@@ -177,7 +177,7 @@ function renderProductionStudio(containerId, selectorId) {
           <div class="stage-time">${esc(st.timeLabel)}</div>
           <div class="stage-percent">${pct}%</div>
           <div class="stage-mini-bar">
-            <div class="stage-mini-fill" style="width:${pct}%"></div>
+            <div class="stage-mini-fill" style="transform:scaleX(${pct / 100})"></div>
           </div>
         </div>
       </div>
