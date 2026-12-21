@@ -17,14 +17,19 @@ const MONTHS_TR = [
 
 /* ===== NAVİGASYON ===== */
 function showPage(pageId) {
+  if (typeof leaveSocialPages === 'function') leaveSocialPages(pageId);
+
   pages.forEach(p => p.classList.toggle('active', p.id === pageId));
   navBtns.forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
+  // Mobilde yatay kayan menüde seçili sekme görünür kalsın
+  document.querySelector(`.nav-btn[data-page="${pageId}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
   if (pageId === 'page-home') {
     animateHeroStats();
     renderProductionStudio('home-production-studio', 'home-prod-selector');
     renderHomeVideos();
+    if (typeof renderHomeAnnouncementBar === 'function') renderHomeAnnouncementBar();
   }
   if (pageId === 'page-videos') renderVideos();
   if (pageId === 'page-tracker') renderProductionStudio('tracker-studio', 'tracker-prod-selector');
@@ -36,6 +41,9 @@ function showPage(pageId) {
   if (pageId === 'page-writer' && typeof initWriterPage === 'function') initWriterPage();
   if (pageId === 'page-agalar' && typeof initAgalarPage === 'function') initAgalarPage();
   if (pageId === 'page-wrapped' && typeof initWrappedPage === 'function') initWrappedPage();
+  if (pageId === 'page-chat' && typeof initChatPage === 'function') initChatPage();
+  if (pageId === 'page-announcements' && typeof initAnnouncementsPage === 'function') initAnnouncementsPage();
+  if (pageId === 'page-admin' && typeof initAdminPage === 'function') initAdminPage();
 }
 
 navBtns.forEach(btn => {
@@ -260,10 +268,11 @@ function renderVideos() {
   const seriesTabs = document.getElementById('series-tabs');
   if (!grid || !seriesTabs) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
   const allSeries = ['Tümü', ...new Set(AGAFLIX_DATA.videos.map(v => v.series))];
 
   seriesTabs.innerHTML = allSeries.map(s => `
-    <button class="series-tab ${s === activeSeriesFilter ? 'active' : ''}" data-series="${s}">${s}</button>
+    <button class="series-tab ${s === activeSeriesFilter ? 'active' : ''}" data-series="${esc(s)}">${esc(s)}</button>
   `).join('');
 
   seriesTabs.querySelectorAll('.series-tab').forEach(btn => {
@@ -303,13 +312,26 @@ function openVideoDetailModal(v) {
   const popup = document.getElementById('event-popup');
   if (!overlay || !popup) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
+
   const isPublished = v.status === 'published';
   const statusText = isPublished ? '✓ Yayında' : '⚙ Yapım Aşamasında';
   const statusClass = isPublished ? 'status-published' : 'status-in-production';
   const dateText = formatVideoDate(v);
 
-  const actionBtn = isPublished && v.youtubeUrl
-    ? `<a href="${v.youtubeUrl}" target="_blank" rel="noopener" class="btn btn-primary">
+  const ytUrl = cleanUrl(v.youtubeUrl);
+  const thumbUrl = cleanUrl(v.thumbnail) || 'assets/logo.png';
+  const ytId = typeof youtubeId === 'function' ? youtubeId(ytUrl) : null;
+
+  const mediaHTML = ytId
+    ? `<div class="popup-video-embed">
+        <iframe src="https://www.youtube-nocookie.com/embed/${esc(ytId)}" title="${esc(v.title)}" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>`
+    : `<img src="${esc(thumbUrl)}" alt="${esc(v.title)}" class="popup-video-cover" />`;
+
+  const actionBtn = isPublished && ytUrl
+    ? `<a href="${esc(ytUrl)}" target="_blank" rel="noopener" class="btn btn-primary">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
           <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.2 31.2 0 0 0 0 12a31.2 31.2 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1C4.5 20.5 12 20.5 12 20.5s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.2 31.2 0 0 0 24 12a31.2 31.2 0 0 0-.5-5.8zM9.75 15.5v-7l6.5 3.5-6.5 3.5z"/>
         </svg>
@@ -320,40 +342,42 @@ function openVideoDetailModal(v) {
   const gameBox = v.game
     ? `<div class="popup-info-box">
         <span class="popup-info-label">Oyun</span>
-        <span class="popup-info-val">🎮 ${v.game}</span>
+        <span class="popup-info-val">🎮 ${esc(v.game)}</span>
       </div>`
     : `<div class="popup-info-box">
         <span class="popup-info-label">Seri</span>
-        <span class="popup-info-val">🎬 ${v.series}</span>
+        <span class="popup-info-val">🎬 ${esc(v.series)}</span>
       </div>`;
 
   popup.innerHTML = `
     <button class="popup-close" id="popup-close-btn">✕</button>
-    <img src="${v.thumbnail}" alt="${v.title}" class="popup-video-cover" />
+    ${mediaHTML}
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span class="upcoming-type-badge type-video">${v.series}</span>
+      <span class="upcoming-type-badge type-video">${esc(v.series)}</span>
       <span class="status-badge ${statusClass}">${statusText}</span>
     </div>
-    <h3 class="popup-title">${v.title}</h3>
+    <h3 class="popup-title">${esc(v.title)}</h3>
 
     <div class="popup-info-grid">
       ${gameBox}
       <div class="popup-info-box">
         <span class="popup-info-label">Tarih</span>
-        <span class="popup-info-val">${dateText}</span>
+        <span class="popup-info-val">${esc(dateText)}</span>
       </div>
       <div class="popup-info-box">
         <span class="popup-info-label">Süre</span>
-        <span class="popup-info-val" style="color:var(--yellow)">${v.duration || '--'}</span>
+        <span class="popup-info-val" style="color:var(--yellow)">${esc(v.duration || '--')}</span>
       </div>
     </div>
 
-    <div class="popup-desc" style="margin-top:4px">${v.description}</div>
+    <div class="popup-desc" style="margin-top:4px">${esc(v.description)}</div>
 
     <div class="popup-actions">
       ${actionBtn}
       <button class="btn btn-secondary" id="modal-close-secondary">Kapat</button>
     </div>
+
+    <div id="video-comments"></div>
   `;
 
   overlay.classList.add('visible');
@@ -366,9 +390,16 @@ function openVideoDetailModal(v) {
     showPage('page-tracker');
   });
   overlay.onclick = closePopup;
+
+  if (typeof renderVideoComments === 'function') {
+    renderVideoComments(document.getElementById('video-comments'), v.id);
+  }
 }
 
 function videoCardHTML(v) {
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
+
   const statusClass = v.status === 'published' ? 'status-published' : 'status-in-production';
   const statusText = v.status === 'published' ? '✓ Yayında' : '⚙ Yapımda';
   const dateText = v.dateLabel
@@ -376,18 +407,19 @@ function videoCardHTML(v) {
     : (v.publishDate
       ? new Date(v.publishDate).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })
       : 'Tarih Yok');
-  const metaLeft = v.game ? `🎮 ${v.game} · ${dateText}` : `📅 ${dateText}`;
+  const metaLeft = v.game ? `🎮 ${esc(v.game)} · ${esc(dateText)}` : `📅 ${esc(dateText)}`;
+  const thumbUrl = cleanUrl(v.thumbnail) || 'assets/logo.png';
 
   return `
-    <article class="video-card" data-video-id="${v.id}" style="cursor:pointer">
+    <article class="video-card" data-video-id="${esc(v.id)}" style="cursor:pointer">
       <div class="video-thumb-wrap">
-        <img src="${v.thumbnail}" alt="${v.title}" class="video-thumb" loading="lazy" />
-        <span class="video-thumb-badge">${v.series}</span>
-        ${v.duration && v.duration !== '--' ? `<span class="video-duration-badge">${v.duration}</span>` : ''}
+        <img src="${esc(thumbUrl)}" alt="${esc(v.title)}" class="video-thumb" loading="lazy" />
+        <span class="video-thumb-badge">${esc(v.series)}</span>
+        ${v.duration && v.duration !== '--' ? `<span class="video-duration-badge">${esc(v.duration)}</span>` : ''}
       </div>
       <div class="video-info">
-        <h3 class="video-title">${v.title}</h3>
-        <p class="video-desc">${v.description}</p>
+        <h3 class="video-title">${esc(v.title)}</h3>
+        <p class="video-desc">${esc(v.description)}</p>
         <div class="video-meta">
           <span class="video-game-tag">${metaLeft}</span>
           <span class="status-badge ${statusClass}">${statusText}</span>
@@ -545,8 +577,14 @@ function openEventPopup(events, dateStr) {
 }
 
 function closePopup() {
+  if (typeof unsubscribeVideoComments === 'function') unsubscribeVideoComments();
   document.getElementById('popup-overlay')?.classList.remove('visible');
-  document.getElementById('event-popup')?.classList.remove('visible');
+  const popup = document.getElementById('event-popup');
+  if (popup) {
+    popup.classList.remove('visible');
+    // Video iframe'inin kapanınca durması için içeriği temizle
+    popup.innerHTML = '';
+  }
 }
 
 /* ===== OYUNLAR ===== */
@@ -584,4 +622,5 @@ function renderGames() {
 document.addEventListener('DOMContentLoaded', () => {
   initCalendarControls();
   showPage('page-home');
+  if (typeof loadVideosFromServer === 'function') loadVideosFromServer();
 });

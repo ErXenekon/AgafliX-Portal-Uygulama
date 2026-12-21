@@ -1,0 +1,1757 @@
+// ============================================================
+//  AgafliX Portal — Hesap, Yorumlar, Sohbet, Duyurular & Admin
+// ============================================================
+
+(function () {
+  'use strict';
+
+  // Geliştirme için: localStorage.pb_url_override = 'http://127.0.0.1:8091' (yalnız o tarayıcıyı etkiler)
+  const PB_URL = localStorage.getItem('pb_url_override') || 'https://agaflix.aktenak.tech';
+  const pb = new PocketBase(PB_URL);
+  pb.autoCancellation(false);
+
+  // Aktif realtime abonelikleri
+  let unsubComments = null;
+  let unsubChat = null;
+  let unsubAnnouncements = null;
+
+  // Video yorum modalı durumu
+  let activeCommentSlug = null;
+  let activeCommentContainer = null;
+
+  // Sohbet durumu
+  let chatMessagesCache = [];
+  let chatInitialized = false;
+
+  // Admin durumu
+  let adminActiveTab = 'pending';
+  let adminEditingAnnId = null;
+  let adminEditingVideoId = null;
+  let adminVideosCache = [];
+  let adminAnnsCache = [];
+
+  /* ==================== GÜVENLİK & YARDIMCILAR ==================== */
+
+  function escapeHTML(s) {
+    if (s == null) return '';
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatMultiline(s) {
+    return escapeHTML(s).replace(/\r?\n/g, '<br>');
+  }
+
+  // Yalnızca http(s) veya güvenli göreli yol kabul eder
+  function safeUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('//')) return '';
+    // Şema içeren (javascript:, data:, vbscript: vb.) URL'leri engelle
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return '';
+    return trimmed;
+  }
+
+  function youtubeId(url) {
+    if (!url || typeof url !== 'string') return null;
+    const patterns = [
+      /(?:youtu\.be\/)([A-Za-z0-9_-]{11})/,
+      /(?:youtube(?:-nocookie)?\.com\/watch\?(?:[^#]*&)?v=)([A-Za-z0-9_-]{11})/,
+      /(?:youtube(?:-nocookie)?\.com\/shorts\/)([A-Za-z0-9_-]{11})/,
+      /(?:youtube(?:-nocookie)?\.com\/embed\/)([A-Za-z0-9_-]{11})/
+    ];
+    for (const re of patterns) {
+      const m = url.match(re);
+      if (m && m[1]) return m[1];
+    }
+    return null;
+  }
+
+  function youtubeThumb(url) {
+    const id = youtubeId(url);
+    return id ? `https://img.youtube.com/vi/${id}/hqdefault.jpg` : '';
+  }
+
+  function currentUser() {
+    return pb.authStore.isValid ? pb.authStore.record : null;
+  }
+
+  function isApproved() {
+    const u = currentUser();
+    return Boolean(u && u.approved === true);
+  }
+
+  function isAdmin() {
+    const u = currentUser();
+    return Boolean(u && u.role === 'admin');
+  }
+
+  function relativeTime(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+    if (diffSec < 60) return 'Az önce';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} dk önce`;
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return `${diffHour} saat önce`;
+    const diffDay = Math.floor(diffHour / 24);
+    if (diffDay === 1) return 'Dün';
+    if (diffDay < 7) return `${diffDay} gün önce`;
+    return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  function formatChatTime(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const hm = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return hm;
+    const dayStr = d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+    return `${dayStr} ${hm}`;
+  }
+
+  function formatDateTR(isoStr) {
+    if (!isoStr) return 'Tarih Yok';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return String(isoStr);
+    return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+
+  function formatError(err, fallback) {
+    if (!err) return fallback || 'Bir hata oluştu.';
+    if (err.status === 0) return 'Sunucuya bağlanılamadı. İnternetini kontrol et.';
+    if (err.status === 400 || err.status === 403) {
+      if (err.response && err.response.data) {
+        const keys = Object.keys(err.response.data);
+        if (keys.length > 0) {
+          const first = err.response.data[keys[0]];
+          if (first && first.message) return `${keys[0]}: ${first.message}`;
+        }
+      }
+      if (err.message) return fallback || err.message;
+    }
+    return fallback || 'İşlem sırasında bir hata oluştu.';
+  }
+
+  function setStatusMsg(el, text, type) {
+    if (!el) return;
+    if (!text) {
+      el.textContent = '';
+      el.className = 'social-msg hidden';
+      return;
+    }
+    el.textContent = text;
+    el.className = `social-msg ${type || 'error'}`;
+  }
+
+  function generateSlug(title, existingSlugs, ignoreSlug) {
+    const map = {
+      'ç': 'c', 'Ç': 'c',
+      'ğ': 'g', 'Ğ': 'g',
+      'ı': 'i', 'I': 'i', 'İ': 'i',
+      'ö': 'o', 'Ö': 'o',
+      'ş': 's', 'Ş': 's',
+      'ü': 'u', 'Ü': 'u'
+    };
+    let base = String(title || '')
+      .replace(/[çÇğĞıIİöÖşŞüÜ]/g, ch => map[ch] || ch)
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-]/g, '')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    if (!base) base = 'video';
+
+    const taken = new Set((existingSlugs || []).filter(s => s && s !== ignoreSlug));
+    if (!taken.has(base)) return base;
+
+    let n = 2;
+    while (taken.has(`${base}-${n}`)) n++;
+    return `${base}-${n}`;
+  }
+
+  /* ==================== ÖZEL MODAL & ONAY KUTUSU ==================== */
+
+  function ensureSocialModalDOM() {
+    let overlay = document.getElementById('social-modal-overlay');
+    let modal = document.getElementById('social-modal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'social-modal-overlay';
+      overlay.className = 'popup-overlay social-modal-overlay';
+      document.body.appendChild(overlay);
+    }
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'social-modal';
+      modal.className = 'event-popup social-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      document.body.appendChild(modal);
+    }
+    return { overlay, modal };
+  }
+
+  function closeSocialModal() {
+    const overlay = document.getElementById('social-modal-overlay');
+    const modal = document.getElementById('social-modal');
+    if (overlay) overlay.classList.remove('visible');
+    if (modal) {
+      modal.classList.remove('visible');
+      modal.innerHTML = '';
+    }
+  }
+
+  // Sayfa içi onay penceresi (alert/confirm yerine)
+  function socialConfirm(title, message, confirmLabel) {
+    return new Promise(resolve => {
+      const { overlay, modal } = ensureSocialModalDOM();
+      let settled = false;
+      const done = val => {
+        if (settled) return;
+        settled = true;
+        closeSocialModal();
+        resolve(val);
+      };
+
+      modal.innerHTML = `
+        <button class="popup-close" id="social-confirm-x" aria-label="Kapat">✕</button>
+        <h3 class="popup-title">${escapeHTML(title)}</h3>
+        <p class="social-confirm-text">${escapeHTML(message)}</p>
+        <div class="popup-actions">
+          <button class="btn btn-danger" id="social-confirm-ok">${escapeHTML(confirmLabel || 'Evet, Sil')}</button>
+          <button class="btn btn-secondary" id="social-confirm-cancel">Vazgeç</button>
+        </div>
+      `;
+
+      overlay.classList.add('visible');
+      modal.classList.add('visible');
+
+      document.getElementById('social-confirm-x')?.addEventListener('click', () => done(false));
+      document.getElementById('social-confirm-cancel')?.addEventListener('click', () => done(false));
+      document.getElementById('social-confirm-ok')?.addEventListener('click', () => done(true));
+      overlay.onclick = () => done(false);
+    });
+  }
+
+  /* ==================== YETKİ KAPISI KUTUSU ==================== */
+
+  function renderAuthGate(container) {
+    if (!container) return;
+    const u = currentUser();
+    if (!u) {
+      container.innerHTML = `
+        <div class="social-gate-box">
+          <div class="social-gate-icon">🔒</div>
+          <p class="social-gate-text">Yorumları ve sohbeti görmek için giriş yap</p>
+          <button class="btn btn-primary btn-sm" data-open-auth="login">Giriş Yap</button>
+        </div>
+      `;
+      container.querySelector('[data-open-auth]')?.addEventListener('click', () => openAuthModal('login'));
+      return;
+    }
+    if (!isApproved()) {
+      container.innerHTML = `
+        <div class="social-gate-box pending">
+          <div class="social-gate-icon">⏳</div>
+          <p class="social-gate-text">Hesabın admin onayı bekliyor. Onaylanınca yorum yazabilir ve sohbete katılabilirsin.</p>
+        </div>
+      `;
+    }
+  }
+
+  /* ==================== GİRİŞ / KAYIT MODALI ==================== */
+
+  function openAuthModal(initialTab) {
+    const { overlay, modal } = ensureSocialModalDOM();
+    let tab = initialTab === 'register' ? 'register' : 'login';
+
+    function render() {
+      modal.innerHTML = `
+        <button class="popup-close" id="auth-modal-close" aria-label="Kapat">✕</button>
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab-btn ${tab === 'login' ? 'active' : ''}" data-auth-tab="login">Giriş Yap</button>
+          <button class="auth-tab-btn ${tab === 'register' ? 'active' : ''}" data-auth-tab="register">Kayıt Ol</button>
+        </div>
+        <div id="auth-msg" class="social-msg hidden"></div>
+        ${tab === 'login' ? `
+          <form id="auth-login-form" class="social-form" novalidate>
+            <label class="social-field">
+              <span>E-posta</span>
+              <input type="email" name="email" required autocomplete="email" placeholder="ornek@posta.com" />
+            </label>
+            <label class="social-field">
+              <span>Şifre</span>
+              <input type="password" name="password" required autocomplete="current-password" placeholder="••••••••" />
+            </label>
+            <button type="submit" class="btn btn-primary social-submit-btn">Giriş Yap</button>
+          </form>
+        ` : `
+          <form id="auth-register-form" class="social-form" novalidate>
+            <label class="social-field">
+              <span>Ad / Takma Ad</span>
+              <input type="text" name="name" required maxlength="60" autocomplete="name" placeholder="Örn: Arda" />
+            </label>
+            <label class="social-field">
+              <span>E-posta</span>
+              <input type="email" name="email" required autocomplete="email" placeholder="ornek@posta.com" />
+            </label>
+            <label class="social-field">
+              <span>Şifre (en az 8 karakter)</span>
+              <input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="En az 8 karakter" />
+            </label>
+            <label class="social-field">
+              <span>Şifre Tekrar</span>
+              <input type="password" name="passwordConfirm" required minlength="8" autocomplete="new-password" placeholder="Şifreyi tekrar gir" />
+            </label>
+            <button type="submit" class="btn btn-primary social-submit-btn">Kayıt Ol</button>
+          </form>
+        `}
+      `;
+
+      document.getElementById('auth-modal-close')?.addEventListener('click', closeSocialModal);
+      overlay.onclick = closeSocialModal;
+
+      modal.querySelectorAll('[data-auth-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          tab = btn.dataset.authTab;
+          render();
+        });
+      });
+
+      const msgEl = document.getElementById('auth-msg');
+
+      const loginForm = document.getElementById('auth-login-form');
+      if (loginForm) {
+        loginForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          setStatusMsg(msgEl, '');
+          const fd = new FormData(loginForm);
+          const email = String(fd.get('email') || '').trim();
+          const password = String(fd.get('password') || '');
+          if (!email || !password) {
+            setStatusMsg(msgEl, 'E-posta ve şifre gerekli.', 'error');
+            return;
+          }
+          const btn = loginForm.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          btn.textContent = 'Giriş yapılıyor...';
+          try {
+            await pb.collection('users').authWithPassword(email, password);
+            closeSocialModal();
+          } catch (err) {
+            setStatusMsg(
+              msgEl,
+              err && err.status === 0
+                ? 'Sunucuya bağlanılamadı.'
+                : 'E-posta veya şifre hatalı',
+              'error'
+            );
+            btn.disabled = false;
+            btn.textContent = 'Giriş Yap';
+          }
+        });
+      }
+
+      const regForm = document.getElementById('auth-register-form');
+      if (regForm) {
+        regForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          setStatusMsg(msgEl, '');
+          const fd = new FormData(regForm);
+          const name = String(fd.get('name') || '').trim();
+          const email = String(fd.get('email') || '').trim();
+          const password = String(fd.get('password') || '');
+          const passwordConfirm = String(fd.get('passwordConfirm') || '');
+
+          if (!name) {
+            setStatusMsg(msgEl, 'Lütfen bir ad gir.', 'error');
+            return;
+          }
+          if (!email || !email.includes('@')) {
+            setStatusMsg(msgEl, 'Geçerli bir e-posta adresi gir.', 'error');
+            return;
+          }
+          if (password.length < 8) {
+            setStatusMsg(msgEl, 'Şifre en az 8 karakter olmalı.', 'error');
+            return;
+          }
+          if (password !== passwordConfirm) {
+            setStatusMsg(msgEl, 'Şifreler birbiriyle eşleşmiyor.', 'error');
+            return;
+          }
+
+          const btn = regForm.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          btn.textContent = 'Kayıt olunuyor...';
+          try {
+            // approved veya role ASLA gönderilmez
+            await pb.collection('users').create({
+              name,
+              email,
+              password,
+              passwordConfirm,
+              emailVisibility: false
+            });
+            await pb.collection('users').authWithPassword(email, password);
+            closeSocialModal();
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Kayıt başarısız. E-posta zaten kullanılıyor olabilir.'), 'error');
+            btn.disabled = false;
+            btn.textContent = 'Kayıt Ol';
+          }
+        });
+      }
+    }
+
+    overlay.classList.add('visible');
+    modal.classList.add('visible');
+    render();
+  }
+
+  /* ==================== NAV HESAP MENÜSÜ ==================== */
+
+  function closeAccountMenu() {
+    const menu = document.getElementById('nav-account-menu');
+    if (menu) menu.classList.add('hidden');
+  }
+
+  function updateNavAuth() {
+    const adminBtn = document.getElementById('nav-admin-btn');
+    if (adminBtn) {
+      adminBtn.classList.toggle('hidden', !isAdmin());
+    }
+
+    const accBtn = document.getElementById('nav-account-btn');
+    if (!accBtn) return;
+
+    const u = currentUser();
+    if (!u) {
+      accBtn.classList.remove('logged-in');
+      accBtn.innerHTML = `<span class="nav-acc-label">Giriş Yap</span>`;
+      closeAccountMenu();
+      return;
+    }
+
+    accBtn.classList.add('logged-in');
+    const displayName = u.name || u.email || 'Üye';
+    accBtn.innerHTML = `
+      <span class="nav-acc-dot ${isAdmin() ? 'admin' : (isApproved() ? 'approved' : 'pending')}"></span>
+      <span class="nav-acc-label">${escapeHTML(displayName)}</span>
+    `;
+  }
+
+  function toggleAccountMenu() {
+    const u = currentUser();
+    if (!u) {
+      openAuthModal('login');
+      return;
+    }
+
+    let menu = document.getElementById('nav-account-menu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'nav-account-menu';
+      menu.className = 'nav-account-menu hidden';
+      document.body.appendChild(menu);
+    }
+
+    const wasHidden = menu.classList.contains('hidden');
+    if (!wasHidden) {
+      closeAccountMenu();
+      return;
+    }
+
+    const roleLabel = isAdmin() ? 'Admin' : (isApproved() ? 'Üye' : 'Onay bekliyor');
+    const roleCls = isAdmin() ? 'admin' : (isApproved() ? 'approved' : 'pending');
+
+    menu.innerHTML = `
+      <div class="nav-acc-menu-head">
+        <strong class="nav-acc-menu-name">${escapeHTML(u.name || 'Üye')}</strong>
+        <span class="social-role-badge ${roleCls}">${roleLabel}</span>
+      </div>
+      ${u.email ? `<div class="nav-acc-menu-email">${escapeHTML(u.email)}</div>` : ''}
+      <button class="btn btn-secondary btn-sm nav-acc-logout-btn" id="nav-logout-btn">Çıkış Yap</button>
+    `;
+
+    // Konumlandır
+    const accBtn = document.getElementById('nav-account-btn');
+    if (accBtn) {
+      const rect = accBtn.getBoundingClientRect();
+      menu.style.top = `${rect.bottom + 8}px`;
+      menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+    }
+
+    menu.classList.remove('hidden');
+
+    document.getElementById('nav-logout-btn')?.addEventListener('click', () => {
+      closeAccountMenu();
+      pb.authStore.clear();
+    });
+  }
+
+  function bindNavAccount() {
+    const accBtn = document.getElementById('nav-account-btn');
+    if (accBtn) {
+      accBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        toggleAccountMenu();
+      });
+    }
+    document.addEventListener('click', e => {
+      const menu = document.getElementById('nav-account-menu');
+      const accBtnEl = document.getElementById('nav-account-btn');
+      if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target) && (!accBtnEl || !accBtnEl.contains(e.target))) {
+        closeAccountMenu();
+      }
+    });
+  }
+
+  function getActivePageId() {
+    const active = document.querySelector('.page.active');
+    return active ? active.id : 'page-home';
+  }
+
+  function refreshActiveSocialUI() {
+    const pageId = getActivePageId();
+    renderHomeAnnouncementBar();
+    if (pageId === 'page-chat') initChatPage();
+    if (pageId === 'page-announcements') initAnnouncementsPage();
+    if (pageId === 'page-admin') initAdminPage();
+
+    // Açık video yorumları varsa yenile
+    const popup = document.getElementById('event-popup');
+    const commentsBox = document.getElementById('video-comments');
+    if (popup && popup.classList.contains('visible') && commentsBox && activeCommentSlug) {
+      renderVideoComments(commentsBox, activeCommentSlug);
+    }
+  }
+
+  /* ==================== VİDEOLAR VERİTABANINDAN ==================== */
+
+  async function loadVideosFromServer() {
+    try {
+      const records = await pb.collection('videos').getFullList({
+        sort: 'sort,-publishDate'
+      });
+      if (!Array.isArray(records) || records.length === 0) return;
+
+      const mapped = records.map(r => ({
+        id: r.slug || r.id,
+        pbId: r.id,
+        title: r.title || '',
+        series: r.series || 'Diğer',
+        thumbnail: r.thumbnail || youtubeThumb(r.youtubeUrl) || 'assets/logo.png',
+        youtubeUrl: r.youtubeUrl || '',
+        publishDate: r.publishDate || null,
+        status: r.status || 'published',
+        game: r.game || null,
+        duration: r.duration || '--',
+        description: r.description || '',
+        sort: typeof r.sort === 'number' ? r.sort : 0
+      }));
+
+      if (typeof AGAFLIX_DATA !== 'undefined') {
+        AGAFLIX_DATA.videos = mapped;
+      }
+
+      const activePage = getActivePageId();
+      if (activePage === 'page-home') {
+        if (typeof renderHomeVideos === 'function') renderHomeVideos();
+        if (typeof animateHeroStats === 'function') animateHeroStats();
+      } else if (activePage === 'page-videos') {
+        if (typeof renderVideos === 'function') renderVideos();
+      }
+    } catch (err) {
+      console.warn('Videolar sunucudan yüklenemedi, yerel veri kullanılıyor:', err);
+    }
+  }
+
+  /* ==================== REALTIME ABONELİK TEMİZLİĞİ ==================== */
+
+  function safeUnsub(fn) {
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch (e) {
+        // sessiz geç
+      }
+    }
+  }
+
+  function unsubscribeVideoComments() {
+    safeUnsub(unsubComments);
+    unsubComments = null;
+    activeCommentSlug = null;
+    activeCommentContainer = null;
+  }
+
+  function leaveSocialPages(nextPageId) {
+    if (nextPageId !== 'page-chat') {
+      safeUnsub(unsubChat);
+      unsubChat = null;
+      chatInitialized = false;
+    }
+    if (nextPageId !== 'page-announcements') {
+      safeUnsub(unsubAnnouncements);
+      unsubAnnouncements = null;
+    }
+  }
+
+  /* ==================== VİDEO YORUMLARI ==================== */
+
+  function commentItemHTML(c) {
+    const u = currentUser();
+    const author = (c.expand && c.expand.user && c.expand.user.name) ? c.expand.user.name : 'Üye';
+    const canDelete = Boolean(u && (c.user === u.id || isAdmin()));
+    return `
+      <div class="comment-item" data-comment-id="${escapeHTML(c.id)}">
+        <div class="comment-head">
+          <span class="comment-author">${escapeHTML(author)}</span>
+          <div class="comment-head-right">
+            <span class="comment-time">${escapeHTML(relativeTime(c.created))}</span>
+            ${canDelete ? `<button class="comment-del-btn" data-del-comment="${escapeHTML(c.id)}" title="Yorumu sil">Sil</button>` : ''}
+          </div>
+        </div>
+        <div class="comment-body">${formatMultiline(c.text)}</div>
+      </div>
+    `;
+  }
+
+  async function renderVideoComments(container, slug) {
+    if (!container || !slug) return;
+    safeUnsub(unsubComments);
+    unsubComments = null;
+    activeCommentSlug = slug;
+    activeCommentContainer = container;
+
+    if (!currentUser() || !isApproved()) {
+      container.innerHTML = `<div class="video-comments-section"><h4 class="comments-heading">Yorumlar</h4><div class="comments-gate-slot"></div></div>`;
+      renderAuthGate(container.querySelector('.comments-gate-slot'));
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="video-comments-section">
+        <div class="comments-header-row">
+          <h4 class="comments-heading">Yorumlar (<span id="comments-count">0</span>)</h4>
+        </div>
+        <div id="comments-msg" class="social-msg hidden"></div>
+        <div id="comments-list" class="comments-list">
+          <div class="social-loading">Yorumlar yükleniyor...</div>
+        </div>
+        <form id="comment-form" class="comment-form">
+          <textarea id="comment-input" maxlength="1000" rows="2" placeholder="Yorumunu yaz..."></textarea>
+          <div class="comment-form-footer">
+            <span id="comment-char-count" class="char-count">0 / 1000</span>
+            <button type="submit" class="btn btn-primary btn-sm" id="comment-submit-btn">Gönder</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    const listEl = container.querySelector('#comments-list');
+    const countEl = container.querySelector('#comments-count');
+    const msgEl = container.querySelector('#comments-msg');
+    const formEl = container.querySelector('#comment-form');
+    const inputEl = container.querySelector('#comment-input');
+    const submitBtn = container.querySelector('#comment-submit-btn');
+    const charCountEl = container.querySelector('#comment-char-count');
+
+    const updateCount = () => {
+      if (!listEl || !countEl) return;
+      const items = listEl.querySelectorAll('.comment-item');
+      countEl.textContent = String(items.length);
+      const emptyEl = listEl.querySelector('.social-empty');
+      if (items.length === 0 && !emptyEl) {
+        listEl.innerHTML = `<div class="social-empty">Henüz yorum yok. İlk yorumu sen yaz!</div>`;
+      } else if (items.length > 0 && emptyEl) {
+        emptyEl.remove();
+      }
+    };
+
+    const appendComment = c => {
+      if (!listEl || !c || !c.id) return;
+      if (listEl.querySelector(`[data-comment-id="${CSS.escape(c.id)}"]`)) return;
+      const emptyEl = listEl.querySelector('.social-empty');
+      if (emptyEl) emptyEl.remove();
+      listEl.insertAdjacentHTML('beforeend', commentItemHTML(c));
+      updateCount();
+    };
+
+    // Silme delegasyonu
+    listEl.addEventListener('click', async e => {
+      const delBtn = e.target.closest('[data-del-comment]');
+      if (!delBtn) return;
+      const cid = delBtn.dataset.delComment;
+      const ok = await socialConfirm('Yorumu Sil', 'Bu yorumu kalıcı olarak silmek istiyor musun?', 'Sil');
+      if (!ok) return;
+      try {
+        await pb.collection('comments').delete(cid);
+        listEl.querySelector(`[data-comment-id="${CSS.escape(cid)}"]`)?.remove();
+        updateCount();
+      } catch (err) {
+        setStatusMsg(msgEl, formatError(err, 'Yorum silinemedi.'), 'error');
+      }
+    });
+
+    inputEl.addEventListener('input', () => {
+      charCountEl.textContent = `${inputEl.value.length} / 1000`;
+    });
+
+    formEl.addEventListener('submit', async e => {
+      e.preventDefault();
+      setStatusMsg(msgEl, '');
+      const text = inputEl.value.trim();
+      if (!text) return;
+      if (text.length > 1000) {
+        setStatusMsg(msgEl, 'Yorum en fazla 1000 karakter olabilir.', 'error');
+        return;
+      }
+      const u = currentUser();
+      if (!u) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Gönderiliyor...';
+      try {
+        const created = await pb.collection('comments').create(
+          { video: slug, user: u.id, text },
+          { expand: 'user' }
+        );
+        inputEl.value = '';
+        charCountEl.textContent = '0 / 1000';
+        appendComment(created);
+      } catch (err) {
+        setStatusMsg(msgEl, formatError(err, 'Yorum gönderilemedi.'), 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Gönder';
+      }
+    });
+
+    try {
+      const res = await pb.collection('comments').getList(1, 100, {
+        filter: pb.filter('video = {:v}', { v: slug }),
+        sort: 'created',
+        expand: 'user'
+      });
+      if (activeCommentSlug !== slug) return;
+      listEl.innerHTML = '';
+      if (res.items.length === 0) {
+        listEl.innerHTML = `<div class="social-empty">Henüz yorum yok. İlk yorumu sen yaz!</div>`;
+      } else {
+        listEl.innerHTML = res.items.map(c => commentItemHTML(c)).join('');
+      }
+      updateCount();
+    } catch (err) {
+      if (activeCommentSlug !== slug) return;
+      listEl.innerHTML = '';
+      setStatusMsg(msgEl, formatError(err, 'Yorumlar yüklenemedi.'), 'error');
+    }
+
+    // Realtime abonelik
+    try {
+      const unsub = await pb.collection('comments').subscribe(
+        '*',
+        e => {
+          if (activeCommentSlug !== slug) return;
+          if (e.action === 'create' && e.record && e.record.video === slug) {
+            appendComment(e.record);
+          } else if (e.action === 'delete' && e.record) {
+            listEl.querySelector(`[data-comment-id="${CSS.escape(e.record.id)}"]`)?.remove();
+            updateCount();
+          }
+        },
+        {
+          filter: pb.filter('video = {:v}', { v: slug }),
+          expand: 'user'
+        }
+      );
+      if (activeCommentSlug === slug) {
+        unsubComments = unsub;
+      } else {
+        safeUnsub(unsub);
+      }
+    } catch (err) {
+      console.warn('Yorum realtime aboneliği başlatılamadı:', err);
+    }
+  }
+
+  /* ==================== SOHBET SAYFASI ==================== */
+
+  function chatBubbleHTML(m, prevUserId) {
+    const u = currentUser();
+    const isMine = Boolean(u && m.user === u.id);
+    const sameAuthor = prevUserId && prevUserId === m.user;
+    const author = (m.expand && m.expand.user && m.expand.user.name) ? m.expand.user.name : 'Üye';
+    const canDelete = Boolean(u && (isMine || isAdmin()));
+
+    return `
+      <div class="chat-row ${isMine ? 'mine' : 'other'} ${sameAuthor ? 'grouped' : ''}" data-msg-id="${escapeHTML(m.id)}" data-user-id="${escapeHTML(m.user)}">
+        <div class="chat-bubble">
+          ${!isMine && !sameAuthor ? `<div class="chat-author">${escapeHTML(author)}</div>` : ''}
+          <div class="chat-text">${formatMultiline(m.text)}</div>
+          <div class="chat-meta">
+            <span class="chat-time">${escapeHTML(formatChatTime(m.created))}</span>
+            ${canDelete ? `<button class="chat-del-btn" data-del-msg="${escapeHTML(m.id)}" title="Mesajı sil">Sil</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  async function initChatPage() {
+    const root = document.getElementById('chat-root');
+    if (!root) return;
+
+    safeUnsub(unsubChat);
+    unsubChat = null;
+    chatInitialized = true;
+
+    if (!currentUser() || !isApproved()) {
+      renderAuthGate(root);
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="chat-shell">
+        <div id="chat-msg-bar" class="social-msg hidden"></div>
+        <div class="chat-messages-wrap">
+          <div id="chat-messages" class="chat-messages">
+            <div class="social-loading">Mesajlar yükleniyor...</div>
+          </div>
+          <button id="chat-new-btn" class="chat-new-btn hidden">Yeni mesaj ↓</button>
+        </div>
+        <form id="chat-form" class="chat-input-bar">
+          <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Mesaj yaz... (Enter: gönder, Shift+Enter: satır)"></textarea>
+          <button type="submit" class="btn btn-primary btn-sm chat-send-btn" id="chat-send-btn">Gönder</button>
+        </form>
+      </div>
+    `;
+
+    const listEl = document.getElementById('chat-messages');
+    const newBtn = document.getElementById('chat-new-btn');
+    const msgBar = document.getElementById('chat-msg-bar');
+    const formEl = document.getElementById('chat-form');
+    const inputEl = document.getElementById('chat-input');
+    const sendBtn = document.getElementById('chat-send-btn');
+
+    const isNearBottom = () => {
+      if (!listEl) return true;
+      return listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 90;
+    };
+
+    const scrollToBottom = () => {
+      if (!listEl) return;
+      listEl.scrollTop = listEl.scrollHeight;
+      newBtn?.classList.add('hidden');
+    };
+
+    listEl.addEventListener('scroll', () => {
+      if (isNearBottom()) {
+        newBtn?.classList.add('hidden');
+      }
+    });
+
+    newBtn.addEventListener('click', scrollToBottom);
+
+    // Uzun basma (mobil) ile silme butonunu göster/gizle
+    let pressTimer = null;
+    listEl.addEventListener('touchstart', e => {
+      const row = e.target.closest('.chat-row');
+      if (!row) return;
+      pressTimer = setTimeout(() => {
+        listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
+          if (r !== row) r.classList.remove('show-actions');
+        });
+        row.classList.toggle('show-actions');
+      }, 450);
+    }, { passive: true });
+    const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+    listEl.addEventListener('touchend', clearPress);
+    listEl.addEventListener('touchmove', clearPress);
+
+    // Mesaj silme
+    listEl.addEventListener('click', async e => {
+      const delBtn = e.target.closest('[data-del-msg]');
+      if (!delBtn) return;
+      const mid = delBtn.dataset.delMsg;
+      const ok = await socialConfirm('Mesajı Sil', 'Bu mesajı silmek istediğine emin misin?', 'Sil');
+      if (!ok) return;
+      try {
+        await pb.collection('messages').delete(mid);
+        listEl.querySelector(`[data-msg-id="${CSS.escape(mid)}"]`)?.remove();
+        chatMessagesCache = chatMessagesCache.filter(x => x.id !== mid);
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Mesaj silinemedi.'), 'error');
+      }
+    });
+
+    const appendMessage = (m, forceScroll) => {
+      if (!listEl || !m || !m.id) return;
+      if (listEl.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`)) return;
+      const wasNear = isNearBottom();
+      const emptyEl = listEl.querySelector('.social-empty');
+      if (emptyEl) emptyEl.remove();
+
+      const lastRow = listEl.querySelector('.chat-row:last-of-type');
+      const prevUid = lastRow ? lastRow.dataset.userId : null;
+      listEl.insertAdjacentHTML('beforeend', chatBubbleHTML(m, prevUid));
+      chatMessagesCache.push(m);
+
+      const u = currentUser();
+      const isMine = Boolean(u && m.user === u.id);
+      if (forceScroll || wasNear || isMine) {
+        scrollToBottom();
+      } else {
+        newBtn?.classList.remove('hidden');
+      }
+    };
+
+    const submitChat = async () => {
+      setStatusMsg(msgBar, '');
+      const text = inputEl.value.trim();
+      if (!text) return;
+      if (text.length > 1000) {
+        setStatusMsg(msgBar, 'Mesaj en fazla 1000 karakter olabilir.', 'error');
+        return;
+      }
+      const u = currentUser();
+      if (!u) return;
+
+      sendBtn.disabled = true;
+      try {
+        const created = await pb.collection('messages').create(
+          { user: u.id, text },
+          { expand: 'user' }
+        );
+        inputEl.value = '';
+        inputEl.style.height = 'auto';
+        appendMessage(created, true);
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Mesaj gönderilemedi.'), 'error');
+      } finally {
+        sendBtn.disabled = false;
+        inputEl.focus();
+      }
+    };
+
+    formEl.addEventListener('submit', e => {
+      e.preventDefault();
+      submitChat();
+    });
+
+    inputEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitChat();
+      }
+    });
+
+    // Otomatik textarea yüksekliği
+    inputEl.addEventListener('input', () => {
+      inputEl.style.height = 'auto';
+      inputEl.style.height = `${Math.min(inputEl.scrollHeight, 120)}px`;
+    });
+
+    // Son 100 mesajı çek (eskiden yeniye çevir)
+    try {
+      const res = await pb.collection('messages').getList(1, 100, {
+        sort: '-created',
+        expand: 'user'
+      });
+      if (!chatInitialized) return;
+      const items = res.items.slice().reverse();
+      chatMessagesCache = items;
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="social-empty">Henüz mesaj yok. İlk mesajı sen at!</div>`;
+      } else {
+        let prevUid = null;
+        listEl.innerHTML = items.map(m => {
+          const html = chatBubbleHTML(m, prevUid);
+          prevUid = m.user;
+          return html;
+        }).join('');
+        scrollToBottom();
+      }
+    } catch (err) {
+      if (!chatInitialized) return;
+      listEl.innerHTML = '';
+      setStatusMsg(msgBar, formatError(err, 'Sohbet mesajları yüklenemedi.'), 'error');
+    }
+
+    // Realtime abonelik
+    try {
+      const unsub = await pb.collection('messages').subscribe(
+        '*',
+        e => {
+          if (!chatInitialized) return;
+          if (e.action === 'create' && e.record) {
+            appendMessage(e.record, false);
+          } else if (e.action === 'delete' && e.record) {
+            listEl.querySelector(`[data-msg-id="${CSS.escape(e.record.id)}"]`)?.remove();
+            chatMessagesCache = chatMessagesCache.filter(x => x.id !== e.record.id);
+          }
+        },
+        { expand: 'user' }
+      );
+      if (chatInitialized) {
+        unsubChat = unsub;
+      } else {
+        safeUnsub(unsub);
+      }
+    } catch (err) {
+      console.warn('Sohbet realtime aboneliği başlatılamadı:', err);
+    }
+  }
+
+  /* ==================== DUYURULAR SAYFASI & ANA SAYFA ŞERİDİ ==================== */
+
+  async function renderHomeAnnouncementBar() {
+    const bar = document.getElementById('home-announcement-bar');
+    if (!bar) return;
+
+    if (!currentUser() || !isApproved()) {
+      bar.innerHTML = '';
+      bar.classList.add('hidden');
+      return;
+    }
+
+    try {
+      const res = await pb.collection('announcements').getList(1, 1, {
+        sort: '-pinned,-created'
+      });
+      if (!res.items || res.items.length === 0) {
+        bar.innerHTML = '';
+        bar.classList.add('hidden');
+        return;
+      }
+      const a = res.items[0];
+      bar.innerHTML = `
+        <button class="home-ann-inner container" id="home-ann-btn" type="button">
+          <span class="home-ann-badge">${a.pinned ? '📌 SABİT DUYURU' : '📢 DUYURU'}</span>
+          <span class="home-ann-title">${escapeHTML(a.title)}</span>
+          <span class="home-ann-cta">Tümünü Gör →</span>
+        </button>
+      `;
+      bar.classList.remove('hidden');
+      document.getElementById('home-ann-btn')?.addEventListener('click', () => {
+        if (typeof showPage === 'function') showPage('page-announcements');
+      });
+    } catch (err) {
+      bar.innerHTML = '';
+      bar.classList.add('hidden');
+    }
+  }
+
+  async function loadAnnouncementsList() {
+    const listEl = document.getElementById('announcements-list');
+    const msgEl = document.getElementById('announcements-msg');
+    if (!listEl) return;
+
+    try {
+      const items = await pb.collection('announcements').getFullList({
+        sort: '-pinned,-created'
+      });
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="social-empty">Henüz yayınlanmış bir duyuru yok.</div>`;
+        return;
+      }
+      listEl.innerHTML = items.map(a => `
+        <article class="ann-card ${a.pinned ? 'pinned' : ''}">
+          <div class="ann-card-head">
+            <div class="ann-title-wrap">
+              ${a.pinned ? `<span class="ann-pin-badge" title="Sabitlenmiş duyuru">📌 Sabit</span>` : ''}
+              <h3 class="ann-title">${escapeHTML(a.title)}</h3>
+            </div>
+            <span class="ann-date">${escapeHTML(formatDateTR(a.created))}</span>
+          </div>
+          <div class="ann-body">${formatMultiline(a.body)}</div>
+        </article>
+      `).join('');
+    } catch (err) {
+      listEl.innerHTML = '';
+      setStatusMsg(msgEl, formatError(err, 'Duyurular yüklenemedi.'), 'error');
+    }
+  }
+
+  async function initAnnouncementsPage() {
+    const root = document.getElementById('announcements-root');
+    if (!root) return;
+
+    safeUnsub(unsubAnnouncements);
+    unsubAnnouncements = null;
+
+    if (!currentUser() || !isApproved()) {
+      renderAuthGate(root);
+      return;
+    }
+
+    root.innerHTML = `
+      <div id="announcements-msg" class="social-msg hidden"></div>
+      <div id="announcements-list" class="ann-list">
+        <div class="social-loading">Duyurular yükleniyor...</div>
+      </div>
+    `;
+
+    await loadAnnouncementsList();
+
+    try {
+      const unsub = await pb.collection('announcements').subscribe('*', () => {
+        if (getActivePageId() === 'page-announcements') {
+          loadAnnouncementsList();
+        }
+        renderHomeAnnouncementBar();
+      });
+      if (getActivePageId() === 'page-announcements') {
+        unsubAnnouncements = unsub;
+      } else {
+        safeUnsub(unsub);
+      }
+    } catch (err) {
+      console.warn('Duyuru realtime aboneliği başlatılamadı:', err);
+    }
+  }
+
+  /* ==================== ADMIN PANELİ ==================== */
+
+  function initAdminPage() {
+    const root = document.getElementById('admin-root');
+    if (!root) return;
+
+    if (!isAdmin()) {
+      root.innerHTML = `
+        <div class="social-gate-box">
+          <div class="social-gate-icon">🛡️</div>
+          <p class="social-gate-text">Bu sayfa yalnız adminler içindir.</p>
+        </div>
+      `;
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="admin-tabs">
+        <button class="series-tab ${adminActiveTab === 'pending' ? 'active' : ''}" data-admin-tab="pending">Onay Bekleyenler &amp; Üyeler</button>
+        <button class="series-tab ${adminActiveTab === 'announcements' ? 'active' : ''}" data-admin-tab="announcements">Duyurular</button>
+        <button class="series-tab ${adminActiveTab === 'videos' ? 'active' : ''}" data-admin-tab="videos">Videolar</button>
+      </div>
+      <div id="admin-msg" class="social-msg hidden"></div>
+      <div id="admin-tab-content"></div>
+    `;
+
+    root.querySelectorAll('[data-admin-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        adminActiveTab = btn.dataset.adminTab;
+        initAdminPage();
+      });
+    });
+
+    if (adminActiveTab === 'pending') renderAdminUsersTab();
+    else if (adminActiveTab === 'announcements') renderAdminAnnouncementsTab();
+    else if (adminActiveTab === 'videos') renderAdminVideosTab();
+  }
+
+  // --- ADMIN SEKME A: ONAY BEKLEYENLER & ÜYELER ---
+  async function renderAdminUsersTab() {
+    const content = document.getElementById('admin-tab-content');
+    const msgEl = document.getElementById('admin-msg');
+    if (!content) return;
+
+    content.innerHTML = `<div class="social-loading">Kullanıcılar yükleniyor...</div>`;
+
+    try {
+      const [pending, members] = await Promise.all([
+        pb.collection('users').getFullList({ filter: 'approved = false', sort: '-created' }),
+        pb.collection('users').getFullList({ filter: 'approved = true', sort: '-created' })
+      ]);
+
+      const me = currentUser();
+
+      const pendingHTML = pending.length === 0
+        ? `<div class="social-empty">Onay bekleyen kullanıcı yok.</div>`
+        : pending.map(u => `
+            <div class="admin-row">
+              <div class="admin-row-info">
+                <strong>${escapeHTML(u.name || 'İsimsiz')}</strong>
+                ${u.email ? `<span class="admin-row-sub">${escapeHTML(u.email)}</span>` : ''}
+                <span class="admin-row-sub">Kayıt: ${escapeHTML(formatDateTR(u.created))}</span>
+              </div>
+              <div class="admin-row-actions">
+                <button class="btn btn-primary btn-sm" data-u-approve="${escapeHTML(u.id)}">Onayla</button>
+                <button class="btn btn-danger btn-sm" data-u-delete="${escapeHTML(u.id)}" data-u-name="${escapeHTML(u.name || 'Kullanıcı')}">Sil</button>
+              </div>
+            </div>
+          `).join('');
+
+      const membersHTML = members.length === 0
+        ? `<div class="social-empty">Onaylı üye bulunmuyor.</div>`
+        : members.map(u => {
+            const isSelf = Boolean(me && u.id === me.id);
+            const uIsAdmin = u.role === 'admin';
+            return `
+              <div class="admin-row">
+                <div class="admin-row-info">
+                  <div class="admin-row-title-line">
+                    <strong>${escapeHTML(u.name || 'İsimsiz')}</strong>
+                    <span class="social-role-badge ${uIsAdmin ? 'admin' : 'approved'}">${uIsAdmin ? 'Admin' : 'Üye'}</span>
+                    ${isSelf ? `<span class="admin-self-tag">(Sen)</span>` : ''}
+                  </div>
+                  ${u.email ? `<span class="admin-row-sub">${escapeHTML(u.email)}</span>` : ''}
+                </div>
+                <div class="admin-row-actions">
+                  ${isSelf ? `<span class="admin-row-sub">Kendi hesabın</span>` : `
+                    <button class="btn btn-secondary btn-sm" data-u-toggle-admin="${escapeHTML(u.id)}" data-u-role="${escapeHTML(u.role || '')}">
+                      ${uIsAdmin ? 'Adminliği al' : 'Admin yap'}
+                    </button>
+                    <button class="btn btn-danger btn-sm" data-u-unapprove="${escapeHTML(u.id)}">Onayı kaldır</button>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('');
+
+      content.innerHTML = `
+        <div class="admin-section">
+          <h3 class="admin-section-title">Onay Bekleyenler (${pending.length})</h3>
+          <div class="admin-list">${pendingHTML}</div>
+        </div>
+        <div class="admin-section">
+          <h3 class="admin-section-title">Üyeler (${members.length})</h3>
+          <div class="admin-list">${membersHTML}</div>
+        </div>
+      `;
+
+      content.querySelectorAll('[data-u-approve]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('users').update(btn.dataset.uApprove, { approved: true });
+            setStatusMsg(msgEl, 'Kullanıcı onaylandı.', 'success');
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Kullanıcı onaylanamadı.'), 'error');
+          }
+          renderAdminUsersTab();
+        });
+      });
+
+      content.querySelectorAll('[data-u-delete]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.dataset.uDelete;
+          if (me && uid === me.id) return;
+          const ok = await socialConfirm('Kullanıcıyı Sil', `"${btn.dataset.uName}" hesabını kalıcı olarak silmek istiyor musun?`, 'Sil');
+          if (!ok) return;
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('users').delete(uid);
+            setStatusMsg(msgEl, 'Kullanıcı silindi.', 'success');
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Kullanıcı silinemedi.'), 'error');
+          }
+          renderAdminUsersTab();
+        });
+      });
+
+      content.querySelectorAll('[data-u-toggle-admin]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.dataset.uToggleAdmin;
+          if (me && uid === me.id) return;
+          const nextRole = btn.dataset.uRole === 'admin' ? '' : 'admin';
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('users').update(uid, { role: nextRole });
+            setStatusMsg(msgEl, nextRole === 'admin' ? 'Kullanıcı admin yapıldı.' : 'Adminlik alındı.', 'success');
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Rol güncellenemedi.'), 'error');
+          }
+          renderAdminUsersTab();
+        });
+      });
+
+      content.querySelectorAll('[data-u-unapprove]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.dataset.uUnapprove;
+          if (me && uid === me.id) return;
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('users').update(uid, { approved: false });
+            setStatusMsg(msgEl, 'Kullanıcının onayı kaldırıldı.', 'success');
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Onay kaldırılamadı.'), 'error');
+          }
+          renderAdminUsersTab();
+        });
+      });
+    } catch (err) {
+      content.innerHTML = '';
+      setStatusMsg(msgEl, formatError(err, 'Kullanıcı listesi yüklenemedi.'), 'error');
+    }
+  }
+
+  // --- ADMIN SEKME B: DUYURULAR ---
+  async function renderAdminAnnouncementsTab() {
+    const content = document.getElementById('admin-tab-content');
+    const msgEl = document.getElementById('admin-msg');
+    if (!content) return;
+
+    content.innerHTML = `<div class="social-loading">Duyurular yükleniyor...</div>`;
+
+    try {
+      const items = await pb.collection('announcements').getFullList({
+        sort: '-pinned,-created'
+      });
+      adminAnnsCache = items;
+
+      const editing = adminEditingAnnId ? items.find(x => x.id === adminEditingAnnId) : null;
+      if (adminEditingAnnId && !editing) adminEditingAnnId = null;
+
+      const listHTML = items.length === 0
+        ? `<div class="social-empty">Henüz duyuru yok.</div>`
+        : items.map(a => `
+            <div class="admin-row">
+              <div class="admin-row-info">
+                <div class="admin-row-title-line">
+                  ${a.pinned ? `<span class="ann-pin-badge">📌 Sabit</span>` : ''}
+                  <strong>${escapeHTML(a.title)}</strong>
+                </div>
+                <span class="admin-row-sub">${escapeHTML(formatDateTR(a.created))}</span>
+                <p class="admin-row-preview">${escapeHTML(a.body).slice(0, 140)}${(a.body || '').length > 140 ? '…' : ''}</p>
+              </div>
+              <div class="admin-row-actions">
+                <button class="btn btn-secondary btn-sm" data-ann-pin="${escapeHTML(a.id)}">${a.pinned ? 'Sabiti Kaldır' : 'Sabitle'}</button>
+                <button class="btn btn-secondary btn-sm" data-ann-edit="${escapeHTML(a.id)}">Düzenle</button>
+                <button class="btn btn-danger btn-sm" data-ann-del="${escapeHTML(a.id)}">Sil</button>
+              </div>
+            </div>
+          `).join('');
+
+      content.innerHTML = `
+        <div class="admin-card">
+          <h3 class="admin-section-title">${editing ? 'Duyuruyu Düzenle' : 'Yeni Duyuru'}</h3>
+          <form id="admin-ann-form" class="social-form">
+            <label class="social-field">
+              <span>Başlık *</span>
+              <input type="text" name="title" required maxlength="200" value="${escapeHTML(editing ? editing.title : '')}" placeholder="Duyuru başlığı" />
+            </label>
+            <label class="social-field">
+              <span>Metin *</span>
+              <textarea name="body" rows="4" required placeholder="Duyuru içeriği...">${escapeHTML(editing ? editing.body : '')}</textarea>
+            </label>
+            <label class="social-checkbox">
+              <input type="checkbox" name="pinned" ${editing && editing.pinned ? 'checked' : ''} />
+              <span>Üste sabitle (📌)</span>
+            </label>
+            <div class="admin-form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Güncelle' : 'Yayınla'}</button>
+              ${editing ? `<button type="button" class="btn btn-secondary btn-sm" id="admin-ann-cancel">İptal</button>` : ''}
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-section">
+          <h3 class="admin-section-title">Yayınlanan Duyurular (${items.length})</h3>
+          <div class="admin-list">${listHTML}</div>
+        </div>
+      `;
+
+      document.getElementById('admin-ann-cancel')?.addEventListener('click', () => {
+        adminEditingAnnId = null;
+        renderAdminAnnouncementsTab();
+      });
+
+      const form = document.getElementById('admin-ann-form');
+      form?.addEventListener('submit', async e => {
+        e.preventDefault();
+        setStatusMsg(msgEl, '');
+        const fd = new FormData(form);
+        const title = String(fd.get('title') || '').trim();
+        const body = String(fd.get('body') || '').trim();
+        const pinned = fd.get('pinned') === 'on';
+        if (!title || !body) {
+          setStatusMsg(msgEl, 'Başlık ve metin zorunlu.', 'error');
+          return;
+        }
+        try {
+          if (adminEditingAnnId) {
+            await pb.collection('announcements').update(adminEditingAnnId, { title, body, pinned });
+            setStatusMsg(msgEl, 'Duyuru güncellendi.', 'success');
+            adminEditingAnnId = null;
+          } else {
+            await pb.collection('announcements').create({ title, body, pinned });
+            setStatusMsg(msgEl, 'Duyuru yayınlandı.', 'success');
+          }
+          renderHomeAnnouncementBar();
+        } catch (err) {
+          setStatusMsg(msgEl, formatError(err, 'Duyuru kaydedilemedi.'), 'error');
+        }
+        renderAdminAnnouncementsTab();
+      });
+
+      content.querySelectorAll('[data-ann-pin]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const rec = adminAnnsCache.find(x => x.id === btn.dataset.annPin);
+          if (!rec) return;
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('announcements').update(rec.id, { pinned: !rec.pinned });
+            setStatusMsg(msgEl, !rec.pinned ? 'Duyuru sabitlendi.' : 'Sabitleme kaldırıldı.', 'success');
+            renderHomeAnnouncementBar();
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Güncellenemedi.'), 'error');
+          }
+          renderAdminAnnouncementsTab();
+        });
+      });
+
+      content.querySelectorAll('[data-ann-edit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          adminEditingAnnId = btn.dataset.annEdit;
+          renderAdminAnnouncementsTab();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+
+      content.querySelectorAll('[data-ann-del]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const ok = await socialConfirm('Duyuruyu Sil', 'Bu duyuruyu silmek istiyor musun?', 'Sil');
+          if (!ok) return;
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('announcements').delete(btn.dataset.annDel);
+            if (adminEditingAnnId === btn.dataset.annDel) adminEditingAnnId = null;
+            setStatusMsg(msgEl, 'Duyuru silindi.', 'success');
+            renderHomeAnnouncementBar();
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Duyuru silinemedi.'), 'error');
+          }
+          renderAdminAnnouncementsTab();
+        });
+      });
+    } catch (err) {
+      content.innerHTML = '';
+      setStatusMsg(msgEl, formatError(err, 'Duyurular yüklenemedi.'), 'error');
+    }
+  }
+
+  // --- ADMIN SEKME C: VİDEOLAR ---
+  async function renderAdminVideosTab() {
+    const content = document.getElementById('admin-tab-content');
+    const msgEl = document.getElementById('admin-msg');
+    if (!content) return;
+
+    content.innerHTML = `<div class="social-loading">Videolar yükleniyor...</div>`;
+
+    try {
+      const items = await pb.collection('videos').getFullList({
+        sort: 'sort,-publishDate'
+      });
+      adminVideosCache = items;
+
+      const editing = adminEditingVideoId ? items.find(x => x.id === adminEditingVideoId) : null;
+      if (adminEditingVideoId && !editing) adminEditingVideoId = null;
+
+      // Mevcut serilerden datalist seçenekleri
+      const seriesSet = new Set(['Oyun Özeti', 'Video Derlemesi', 'AgafliX Shorts']);
+      items.forEach(v => { if (v.series) seriesSet.add(v.series); });
+      const seriesOptionsHTML = [...seriesSet].map(s => `<option value="${escapeHTML(s)}"></option>`).join('');
+
+      const initialThumb = editing
+        ? (editing.thumbnail || youtubeThumb(editing.youtubeUrl))
+        : '';
+
+      const listHTML = items.length === 0
+        ? `<div class="social-empty">Veritabanında henüz video yok.</div>`
+        : items.map((v, idx) => {
+            const thumb = safeUrl(v.thumbnail || youtubeThumb(v.youtubeUrl) || 'assets/logo.png');
+            return `
+              <div class="admin-row admin-video-row">
+                <div class="admin-video-left">
+                  <img src="${escapeHTML(thumb)}" alt="${escapeHTML(v.title)}" class="admin-video-thumb" loading="lazy" />
+                  <div class="admin-row-info">
+                    <strong>${escapeHTML(v.title)}</strong>
+                    <span class="admin-row-sub">${escapeHTML(v.series || 'Seri Yok')} · ${escapeHTML(v.publishDate || 'Tarih Yok')}${v.duration ? ` · ${escapeHTML(v.duration)}` : ''}</span>
+                  </div>
+                </div>
+                <div class="admin-row-actions">
+                  <div class="admin-sort-btns">
+                    <button class="btn btn-secondary btn-sm" data-vid-move="up" data-vid-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Yukarı taşı">▲</button>
+                    <button class="btn btn-secondary btn-sm" data-vid-move="down" data-vid-idx="${idx}" ${idx === items.length - 1 ? 'disabled' : ''} title="Aşağı taşı">▼</button>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-vid-edit="${escapeHTML(v.id)}">Düzenle</button>
+                  <button class="btn btn-danger btn-sm" data-vid-del="${escapeHTML(v.id)}" data-vid-title="${escapeHTML(v.title)}">Sil</button>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+      content.innerHTML = `
+        <div class="admin-card">
+          <h3 class="admin-section-title">${editing ? 'Videoyu Düzenle' : 'Yeni Video Ekle'}</h3>
+          <form id="admin-video-form" class="social-form">
+            <div class="admin-form-grid">
+              <label class="social-field">
+                <span>YouTube Linki *</span>
+                <input type="url" name="youtubeUrl" id="av-yt-url" required value="${escapeHTML(editing ? editing.youtubeUrl : '')}" placeholder="https://youtu.be/..." />
+              </label>
+              <label class="social-field">
+                <span>Başlık *</span>
+                <input type="text" name="title" required value="${escapeHTML(editing ? editing.title : '')}" placeholder="Video başlığı" />
+              </label>
+              <label class="social-field">
+                <span>Seri</span>
+                <input type="text" name="series" list="admin-series-datalist" value="${escapeHTML(editing ? editing.series : '')}" placeholder="Oyun Özeti" />
+                <datalist id="admin-series-datalist">${seriesOptionsHTML}</datalist>
+              </label>
+              <label class="social-field">
+                <span>Oyun</span>
+                <input type="text" name="game" value="${escapeHTML(editing ? (editing.game || '') : '')}" placeholder="Örn: The Forest (opsiyonel)" />
+              </label>
+              <label class="social-field">
+                <span>Süre</span>
+                <input type="text" name="duration" value="${escapeHTML(editing ? (editing.duration || '') : '')}" placeholder="Örn: 26dk" />
+              </label>
+              <label class="social-field">
+                <span>Yayın Tarihi</span>
+                <input type="date" name="publishDate" value="${escapeHTML(editing && editing.publishDate ? String(editing.publishDate).slice(0, 10) : '')}" />
+              </label>
+              <label class="social-field">
+                <span>Kapak URL'si (boşsa YouTube kapağı)</span>
+                <input type="text" name="thumbnail" id="av-thumb-url" value="${escapeHTML(editing ? (editing.thumbnail || '') : '')}" placeholder="https://... veya assets/..." />
+              </label>
+              <label class="social-field">
+                <span>Slug (boşsa başlıktan üretilir)</span>
+                <input type="text" name="slug" value="${escapeHTML(editing ? (editing.slug || '') : '')}" placeholder="otomatik-uretilir" />
+              </label>
+            </div>
+
+            <div class="admin-thumb-preview-wrap ${initialThumb ? '' : 'hidden'}" id="av-thumb-preview-wrap">
+              <span class="admin-row-sub">Kapak Önizleme:</span>
+              <img id="av-thumb-preview" src="${escapeHTML(safeUrl(initialThumb))}" alt="Kapak önizleme" />
+            </div>
+
+            <label class="social-field">
+              <span>Açıklama</span>
+              <textarea name="description" rows="3" placeholder="Video açıklaması...">${escapeHTML(editing ? (editing.description || '') : '')}</textarea>
+            </label>
+
+            <div class="admin-form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Değişiklikleri Kaydet' : 'Video Ekle'}</button>
+              ${editing ? `<button type="button" class="btn btn-secondary btn-sm" id="admin-vid-cancel">İptal</button>` : ''}
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-section">
+          <h3 class="admin-section-title">Videolar (${items.length})</h3>
+          <div class="admin-list">${listHTML}</div>
+        </div>
+      `;
+
+      // Kapak önizleme güncelleme
+      const ytInput = document.getElementById('av-yt-url');
+      const thumbInput = document.getElementById('av-thumb-url');
+      const previewWrap = document.getElementById('av-thumb-preview-wrap');
+      const previewImg = document.getElementById('av-thumb-preview');
+
+      const updateThumbPreview = () => {
+        const raw = (thumbInput?.value || '').trim() || youtubeThumb(ytInput?.value || '');
+        const clean = safeUrl(raw);
+        if (clean && previewImg && previewWrap) {
+          previewImg.src = clean;
+          previewWrap.classList.remove('hidden');
+        } else if (previewWrap) {
+          previewWrap.classList.add('hidden');
+        }
+      };
+
+      ytInput?.addEventListener('input', updateThumbPreview);
+      thumbInput?.addEventListener('input', updateThumbPreview);
+
+      document.getElementById('admin-vid-cancel')?.addEventListener('click', () => {
+        adminEditingVideoId = null;
+        renderAdminVideosTab();
+      });
+
+      // Video kaydet / güncelle
+      const form = document.getElementById('admin-video-form');
+      form?.addEventListener('submit', async e => {
+        e.preventDefault();
+        setStatusMsg(msgEl, '');
+        const fd = new FormData(form);
+        const youtubeUrl = String(fd.get('youtubeUrl') || '').trim();
+        const title = String(fd.get('title') || '').trim();
+        const series = String(fd.get('series') || '').trim() || 'Diğer';
+        const game = String(fd.get('game') || '').trim();
+        const duration = String(fd.get('duration') || '').trim();
+        const publishDate = String(fd.get('publishDate') || '').trim();
+        const description = String(fd.get('description') || '').trim();
+        const thumbRaw = String(fd.get('thumbnail') || '').trim();
+        const slugRaw = String(fd.get('slug') || '').trim();
+
+        if (!youtubeUrl || !title) {
+          setStatusMsg(msgEl, 'YouTube linki ve başlık zorunlu.', 'error');
+          return;
+        }
+        if (!safeUrl(youtubeUrl)) {
+          setStatusMsg(msgEl, 'Geçerli bir YouTube bağlantısı gir.', 'error');
+          return;
+        }
+        if (thumbRaw && !safeUrl(thumbRaw)) {
+          setStatusMsg(msgEl, 'Geçersiz kapak URL biçimi.', 'error');
+          return;
+        }
+
+        const existingSlugs = adminVideosCache.map(v => v.slug);
+        const slug = slugRaw
+          ? generateSlug(slugRaw, existingSlugs, editing ? editing.slug : null)
+          : generateSlug(title, existingSlugs, editing ? editing.slug : null);
+
+        const payload = {
+          slug,
+          title,
+          series,
+          thumbnail: thumbRaw || youtubeThumb(youtubeUrl) || '',
+          youtubeUrl,
+          publishDate,
+          status: 'published',
+          game,
+          duration,
+          description
+        };
+
+        try {
+          if (adminEditingVideoId) {
+            await pb.collection('videos').update(adminEditingVideoId, payload);
+            setStatusMsg(msgEl, 'Video güncellendi.', 'success');
+            adminEditingVideoId = null;
+          } else {
+            const minSort = adminVideosCache.reduce(
+              (min, v) => (typeof v.sort === 'number' && v.sort < min ? v.sort : min),
+              0
+            );
+            payload.sort = adminVideosCache.length > 0 ? minSort - 1 : 0;
+            await pb.collection('videos').create(payload);
+            setStatusMsg(msgEl, 'Video eklendi.', 'success');
+          }
+          await loadVideosFromServer();
+        } catch (err) {
+          setStatusMsg(msgEl, formatError(err, 'Video kaydedilemedi.'), 'error');
+        }
+        renderAdminVideosTab();
+      });
+
+      // Düzenle
+      content.querySelectorAll('[data-vid-edit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          adminEditingVideoId = btn.dataset.vidEdit;
+          renderAdminVideosTab();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+
+      // Sil
+      content.querySelectorAll('[data-vid-del]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const ok = await socialConfirm('Videoyu Sil', `"${btn.dataset.vidTitle}" videosunu silmek istiyor musun?`, 'Sil');
+          if (!ok) return;
+          setStatusMsg(msgEl, '');
+          try {
+            await pb.collection('videos').delete(btn.dataset.vidDel);
+            if (adminEditingVideoId === btn.dataset.vidDel) adminEditingVideoId = null;
+            setStatusMsg(msgEl, 'Video silindi.', 'success');
+            await loadVideosFromServer();
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Video silinemedi.'), 'error');
+          }
+          renderAdminVideosTab();
+        });
+      });
+
+      // Sıra değiştirme (▲ / ▼)
+      content.querySelectorAll('[data-vid-move]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.dataset.vidIdx);
+          const dir = btn.dataset.vidMove === 'up' ? -1 : 1;
+          const targetIdx = idx + dir;
+          if (targetIdx < 0 || targetIdx >= adminVideosCache.length) return;
+
+          const a = adminVideosCache[idx];
+          const b = adminVideosCache[targetIdx];
+          setStatusMsg(msgEl, '');
+
+          try {
+            const sortA = typeof a.sort === 'number' ? a.sort : idx;
+            const sortB = typeof b.sort === 'number' ? b.sort : targetIdx;
+            if (sortA !== sortB) {
+              await Promise.all([
+                pb.collection('videos').update(a.id, { sort: sortB }),
+                pb.collection('videos').update(b.id, { sort: sortA })
+              ]);
+            } else {
+              // Aynı sort değerine sahiplerse mevcut sırayı indeksleyip takas et
+              const reordered = adminVideosCache.slice();
+              reordered[idx] = b;
+              reordered[targetIdx] = a;
+              await Promise.all(
+                reordered.map((rec, i) => pb.collection('videos').update(rec.id, { sort: i }))
+              );
+            }
+            await loadVideosFromServer();
+          } catch (err) {
+            setStatusMsg(msgEl, formatError(err, 'Sıralama güncellenemedi.'), 'error');
+          }
+          renderAdminVideosTab();
+        });
+      });
+    } catch (err) {
+      content.innerHTML = '';
+      setStatusMsg(msgEl, formatError(err, 'Video listesi yüklenemedi.'), 'error');
+    }
+  }
+
+  /* ==================== BAŞLATMA & OTURUM DİNLEYİCİSİ ==================== */
+
+  pb.authStore.onChange(() => {
+    updateNavAuth();
+    refreshActiveSocialUI();
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    bindNavAccount();
+    updateNavAuth();
+    renderHomeAnnouncementBar();
+
+    // Oturum varsa sunucudan onay/rol bilgisini tazele
+    if (pb.authStore.isValid) {
+      pb.collection('users').authRefresh().catch(() => {
+        pb.authStore.clear();
+      });
+    }
+  });
+
+  /* ==================== GLOBAL DIŞA AKTARIM ==================== */
+  window.escapeHTML = escapeHTML;
+  window.safeUrl = safeUrl;
+  window.youtubeId = youtubeId;
+  window.loadVideosFromServer = loadVideosFromServer;
+  window.renderVideoComments = renderVideoComments;
+  window.unsubscribeVideoComments = unsubscribeVideoComments;
+  window.leaveSocialPages = leaveSocialPages;
+  window.initChatPage = initChatPage;
+  window.initAnnouncementsPage = initAnnouncementsPage;
+  window.initAdminPage = initAdminPage;
+  window.renderHomeAnnouncementBar = renderHomeAnnouncementBar;
+})();

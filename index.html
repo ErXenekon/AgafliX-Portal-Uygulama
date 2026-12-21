@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/social.css" />
 </head>
 <body>
 
@@ -31,15 +32,23 @@
       <button class="nav-btn" data-page="page-games">Oyunlar</button>
       <button class="nav-btn" data-page="page-writer">Yazar Köşesi</button>
       <button class="nav-btn" data-page="page-agalar">Agalar</button>
+      <button class="nav-btn" data-page="page-chat">Sohbet</button>
+      <button class="nav-btn" data-page="page-announcements">Duyurular</button>
+      <button class="nav-btn hidden" id="nav-admin-btn" data-page="page-admin">Admin</button>
       <button class="nav-btn nav-btn-wrapped" data-page="page-wrapped">✨ 2026 Wrapped</button>
     </nav>
 
-    <a href="https://youtube.com/@agaflixofficial?si=Fx8QFT3eelIj5G4z" target="_blank" rel="noopener" class="nav-yt">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.2 31.2 0 0 0 0 12a31.2 31.2 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1C4.5 20.5 12 20.5 12 20.5s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.2 31.2 0 0 0 24 12a31.2 31.2 0 0 0-.5-5.8zM9.75 15.5v-7l6.5 3.5-6.5 3.5z"/>
-      </svg>
-      <span>YouTube</span>
-    </a>
+    <div class="nav-right">
+      <a href="https://youtube.com/@agaflixofficial?si=Fx8QFT3eelIj5G4z" target="_blank" rel="noopener" class="nav-yt">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.2 31.2 0 0 0 0 12a31.2 31.2 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1C4.5 20.5 12 20.5 12 20.5s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.2 31.2 0 0 0 24 12a31.2 31.2 0 0 0-.5-5.8zM9.75 15.5v-7l6.5 3.5-6.5 3.5z"/>
+        </svg>
+        <span>YouTube</span>
+      </a>
+      <button class="nav-account-btn" id="nav-account-btn" type="button">
+        <span class="nav-acc-label">Giriş Yap</span>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -51,6 +60,7 @@
      ANA SAYFA
      ======================================================== -->
 <main class="page active" id="page-home">
+  <div id="home-announcement-bar" class="home-announcement-bar hidden"></div>
 
   <!-- HERO BANNER -->
   <section class="hero-section">
@@ -500,6 +510,68 @@
   </footer>
 </main>
 
+<!-- ========================================================
+     SOHBET SAYFASI
+     ======================================================== -->
+<main class="page" id="page-chat">
+  <section class="section container chat-page-section">
+    <div class="section-header" style="margin-bottom:14px">
+      <div>
+        <h1 class="section-title">Sohbet</h1>
+        <p class="section-subtitle">Onaylı Agalar için canlı sohbet odası</p>
+      </div>
+    </div>
+
+    <div id="chat-root"></div>
+  </section>
+</main>
+
+<!-- ========================================================
+     DUYURULAR SAYFASI
+     ======================================================== -->
+<main class="page" id="page-announcements">
+  <section class="section container">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Duyurular</h1>
+        <p class="section-subtitle">AgafliX ekibinden son haberler ve önemli duyurular</p>
+      </div>
+    </div>
+
+    <div id="announcements-root"></div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <img src="assets/logo.png" alt="AgafliX" class="footer-logo" />
+      <p class="footer-text">© 2026 <span>AgafliX Portal</span></p>
+    </div>
+  </footer>
+</main>
+
+<!-- ========================================================
+     ADMIN SAYFASI
+     ======================================================== -->
+<main class="page" id="page-admin">
+  <section class="section container">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Admin Paneli</h1>
+        <p class="section-subtitle">Üye onayları, duyurular ve video yönetimi</p>
+      </div>
+    </div>
+
+    <div id="admin-root"></div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <img src="assets/logo.png" alt="AgafliX" class="footer-logo" />
+      <p class="footer-text">© 2026 <span>AgafliX Portal</span></p>
+    </div>
+  </footer>
+</main>
+
 <script src="data/videos.js"></script>
 <script src="data/stories.js"></script>
 <script src="data/wrapped2026.js"></script>
@@ -507,6 +579,8 @@
 <script src="js/writer.js"></script>
 <script src="js/wrapped.js"></script>
 <script src="js/agalar.js"></script>
+<script src="js/vendor/pocketbase.umd.js"></script>
+<script src="js/social.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
