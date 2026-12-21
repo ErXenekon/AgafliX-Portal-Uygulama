@@ -1542,8 +1542,6 @@
   }
   .bnav-btn svg { width: 22px; height: 22px; }
   .bnav-btn.active { color: var(--yellow); }
-  /* Klavye açıkken gizle. Sayfa boşlukları sabit kaldığından yerleşim zıplamaz */
-  body:has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]):focus) .bottom-nav { display: none; }
   .nav-account-menu.from-bottom { right: 12px; bottom: calc(var(--bnav) + 8px); }
   .app-update-bar { bottom: calc(12px + var(--bnav)); }
   .writer-toast { bottom: calc(12px + var(--bnav)); }
@@ -1554,13 +1552,13 @@
   .chat-shell { height: calc(100dvh - 215px - var(--bnav)); }
 }
 
-/* Klavye açıkken ekran kısalır: başlık ve alt menü yer kaplamasın, mesaj kutusu görünür kalsın */
-@media (max-width: 768px) and (max-height: 560px) {
-  :root { --bnav: 0px; }
-  .bottom-nav { display: none; }
-  #page-chat .section-header { display: none; }
-  .chat-page-section { padding-top: 10px; padding-bottom: 10px; }
-  .chat-shell { height: calc(100dvh - 134px); min-height: 0; }
+/* Klavye açıkken (main.js body.kb-open ekler) başlık ve alt menü yer kaplamasın */
+@media (max-width: 768px) {
+  body.kb-open { --bnav: 0px; }
+  .kb-open .bottom-nav { display: none; }
+  .kb-open #page-chat .section-header { display: none; }
+  .kb-open .chat-page-section { padding-top: 10px; padding-bottom: 10px; }
+  .kb-open .chat-shell { height: calc(100dvh - 134px); min-height: 0; }
 }
 
 /* .section yan boşluğu sıfırladığından içerik masaüstünde kenara yapışıyordu */

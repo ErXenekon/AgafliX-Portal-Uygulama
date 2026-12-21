@@ -77,6 +77,23 @@ function showPage(pageId) {
   btn.addEventListener('click', () => showPage(btn.dataset.page));
 });
 
+// Klavye açık mı: odağa değil ekran yüksekliğine bakılır, çünkü Android'de geri tuşu
+// klavyeyi kapatır ama yazı kutusu odakta kalır.
+{
+  const vv = window.visualViewport || window;
+  const size = () => window.visualViewport
+    ? [Math.round(vv.width * vv.scale), vv.height * vv.scale]
+    : [innerWidth, innerHeight];
+  let [fullW, fullH] = size();
+  vv.addEventListener('resize', () => {
+    const [w, h] = size();
+    if (w !== fullW) { fullW = w; fullH = h; } // ekran döndü
+    fullH = Math.max(fullH, h);
+    const typing = document.activeElement?.matches('input, textarea');
+    document.body.classList.toggle('kb-open', Boolean(typing) && h < fullH * 0.8);
+  });
+}
+
 document.querySelectorAll('[data-nav]').forEach(el => {
   el.addEventListener('click', () => {
     if (el.dataset.filter) {
