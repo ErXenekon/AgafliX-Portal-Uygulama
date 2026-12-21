@@ -9,6 +9,40 @@ const writerState = {
   activeSubTab: 'chapters'
 };
 
+function writerEsc(s) {
+  if (typeof escapeHTML === 'function') return escapeHTML(s);
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function writerMultiline(s) {
+  return writerEsc(s).replace(/\r?\n/g, '<br>');
+}
+
+function safeImg(url) {
+  if (!url || typeof url !== 'string') return '';
+  const t = url.trim();
+  if (!t) return '';
+  if (/^https?:\/\//i.test(t)) return t;
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(t)) return t;
+  if (t.startsWith('//')) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t)) return '';
+  return t;
+}
+
+function safeCssGrad(val) {
+  const fallback = 'linear-gradient(135deg,#2a2105,#16161C)';
+  if (!val || typeof val !== 'string') return fallback;
+  const t = val.trim();
+  if (!t || /[;{}<>"']|url\s*\(/i.test(t)) return fallback;
+  return t;
+}
+
 function initWriterPage() {
   if (!window.AGAFLIX_STORIES && typeof AGAFLIX_STORIES === 'undefined') return;
   if (writerState.currentSeriesId) {
@@ -52,15 +86,17 @@ function calcSeasonAvg(series, seasonId) {
 }
 
 function getSeriesCoverBg(item) {
-  const img = item?.coverImage || (
+  const rawImg = item?.coverImage || (
     item?.coverTheme && /^(data:|https?:|assets\/|\/)/i.test(item.coverTheme)
       ? item.coverTheme
       : null
   );
+  const img = safeImg(rawImg);
   if (img) {
-    return `background-image:url('${img}');background-size:cover;background-position:center;`;
+    const cssUrl = img.replace(/['()\\\r\n]/g, '');
+    return `background-image:url('${writerEsc(cssUrl)}');background-size:cover;background-position:center;`;
   }
-  const grad = item?.coverGradient || (item?.coverTheme && !img ? item.coverTheme : null) || 'linear-gradient(135deg,#2a2105,#16161C)';
+  const grad = safeCssGrad(item?.coverGradient || (item?.coverTheme && !rawImg ? item.coverTheme : null));
   return `background:${grad};`;
 }
 
@@ -112,20 +148,20 @@ function showWriterHome() {
     const countLabel = item.type === 'single' ? 'Tek Senaryo' : `${item.chapters?.length || 0} Bölüm`;
 
     return `
-      <article class="writer-series-card" data-series-id="${item.id}">
+      <article class="writer-series-card" data-series-id="${writerEsc(item.id)}">
         <div class="writer-series-cover" style="${bgStyle}">
           <div class="writer-series-cover-overlay"></div>
           <div class="writer-series-cover-top">
-            <span class="writer-genre-tag">${item.genre}</span>
-            <span class="writer-type-tag">${typeLabel}</span>
+            <span class="writer-genre-tag">${writerEsc(item.genre)}</span>
+            <span class="writer-type-tag">${writerEsc(typeLabel)}</span>
           </div>
           <div class="writer-series-cover-bottom">
-            <h3>${item.name}</h3>
-            <span>${countLabel}</span>
+            <h3>${writerEsc(item.name)}</h3>
+            <span>${writerEsc(countLabel)}</span>
           </div>
         </div>
         <div class="writer-series-body">
-          <p>${item.desc || 'Açıklama bulunmuyor.'}</p>
+          <p>${writerEsc(item.desc || 'Açıklama bulunmuyor.')}</p>
           <div class="writer-series-footer">
             <span class="writer-read-link">Okumaya Başla →</span>
             ${scoreBadge}
@@ -183,8 +219,8 @@ function renderWriterDetail() {
     : `<div class="writer-header-score"><span style="color:var(--text-muted);font-size:0.85rem">Henüz Puanlanmadı</span></div>`;
 
   const credits = [
-    series.screenwriter ? `✍️ Senarist: <strong>${series.screenwriter}</strong>` : '',
-    series.producer ? `🎬 Yapımcı: <strong>${series.producer}</strong>` : ''
+    series.screenwriter ? `✍️ Senarist: <strong>${writerEsc(series.screenwriter)}</strong>` : '',
+    series.producer ? `🎬 Yapımcı: <strong>${writerEsc(series.producer)}</strong>` : ''
   ].filter(Boolean).join(' · ');
 
   const headerCard = document.getElementById('writer-series-header');
@@ -192,12 +228,12 @@ function renderWriterDetail() {
     headerCard.innerHTML = `
       <div class="writer-header-info">
         <div class="writer-header-meta">
-          <span class="writer-genre-tag">${series.genre}</span>
+          <span class="writer-genre-tag">${writerEsc(series.genre)}</span>
           <span>${series.type === 'single' ? 'Tek Senaryo' : `${series.chapters?.length || 0} Bölüm`}</span>
           ${credits ? `<span>${credits}</span>` : ''}
         </div>
-        <h2>${series.name}</h2>
-        <p>${series.desc || ''}</p>
+        <h2>${writerEsc(series.name)}</h2>
+        <p>${writerMultiline(series.desc || '')}</p>
       </div>
       ${avgRingHTML}
     `;
@@ -237,7 +273,7 @@ function renderWriterSeasonsAndChapters(series) {
 
   if (seasonSelect) {
     seasonSelect.innerHTML = seasons.map(s => `
-      <option value="${s.id}" ${s.id == writerState.activeSeasonId ? 'selected' : ''}>${s.name}</option>
+      <option value="${writerEsc(s.id)}" ${s.id == writerState.activeSeasonId ? 'selected' : ''}>${writerEsc(s.name)}</option>
     `).join('');
     seasonSelect.onchange = () => {
       writerState.activeSeasonId = parseInt(seasonSelect.value, 10) || 1;
@@ -282,10 +318,10 @@ function renderWriterSeasonsAndChapters(series) {
       : `<span class="writer-chap-score muted">--</span>`;
 
     return `
-      <button class="writer-chapter-item ${active}" data-chap-id="${ch.id}">
+      <button class="writer-chapter-item ${active}" data-chap-id="${writerEsc(ch.id)}">
         <div class="writer-chap-text">
           <span class="writer-chap-num">BÖLÜM ${idx + 1}</span>
-          <strong>${ch.title}</strong>
+          <strong>${writerEsc(ch.title)}</strong>
         </div>
         ${badge}
       </button>
@@ -365,7 +401,7 @@ function renderWriterChapterView(series) {
         ${ch.evaluation.feedback ? `
           <div class="writer-feedback-box">
             <h5>Değerlendirme Notu</h5>
-            <p>${ch.evaluation.feedback}</p>
+            <p>${writerMultiline(ch.evaluation.feedback)}</p>
           </div>
         ` : ''}
       </div>
@@ -388,12 +424,12 @@ function renderWriterChapterView(series) {
     <article class="writer-story-card">
       <div class="writer-story-top">
         <div>
-          <h3>${ch.title}</h3>
-          <span class="writer-story-meta">📅 ${ch.createdDate || '--'} · 📖 ${wordCount} kelime · ~${readMin} dk okuma</span>
+          <h3>${writerEsc(ch.title)}</h3>
+          <span class="writer-story-meta">📅 ${writerEsc(ch.createdDate || '--')} · 📖 ${wordCount} kelime · ~${readMin} dk okuma</span>
         </div>
         <button class="btn btn-secondary btn-sm" id="writer-copy-btn">📋 Kopyala</button>
       </div>
-      <div class="writer-story-content">${(ch.content || '').replace(/</g, '&lt;')}</div>
+      <div class="writer-story-content">${writerMultiline(ch.content || '')}</div>
     </article>
     ${evalHTML}
   `;
@@ -426,21 +462,22 @@ function renderWriterWorld(series) {
   grid.innerHTML = elements.map(el => {
     const rels = (el.relations || []).map(r => {
       const target = elements.find(t => t.id === r.targetId);
-      return target ? `<span class="writer-relation-chip">🔗 ${r.relationType}: <strong>${target.name}</strong></span>` : '';
+      return target ? `<span class="writer-relation-chip">🔗 ${writerEsc(r.relationType)}: <strong>${writerEsc(target.name)}</strong></span>` : '';
     }).join('');
+    const imgSrc = safeImg(el.image);
 
     return `
       <article class="writer-world-card">
-        ${el.image ? `<img src="${el.image}" alt="${el.name}" class="writer-world-img" />` : ''}
+        ${imgSrc ? `<img src="${writerEsc(imgSrc)}" alt="${writerEsc(el.name)}" class="writer-world-img" />` : ''}
         <div class="writer-world-body">
           <div class="writer-world-top">
             <span class="writer-world-icon">${iconMap[el.type] || '✨'}</span>
             <div>
-              <h4>${el.name}</h4>
-              <span>${el.type}</span>
+              <h4>${writerEsc(el.name)}</h4>
+              <span>${writerEsc(el.type)}</span>
             </div>
           </div>
-          <p>${el.desc || ''}</p>
+          <p>${writerMultiline(el.desc || '')}</p>
           ${rels ? `<div class="writer-relations-wrap">${rels}</div>` : ''}
         </div>
       </article>
@@ -478,9 +515,9 @@ function openWriterMatrixModal() {
         const cAvg = calcChapterAvg(ch);
         if (cAvg) {
           const col = getWriterScoreColor(parseFloat(cAvg));
-          return `<td><button class="matrix-cell ${col.cls}" data-matrix-chap="${ch.id}" title="${ch.title}">${cAvg}</button></td>`;
+          return `<td><button class="matrix-cell ${col.cls}" data-matrix-chap="${writerEsc(ch.id)}" title="${writerEsc(ch.title)}">${cAvg}</button></td>`;
         }
-        return `<td><span class="matrix-cell tier-none" title="${ch.title}">--</span></td>`;
+        return `<td><span class="matrix-cell tier-none" title="${writerEsc(ch.title)}">--</span></td>`;
       }).join('');
       rows += `<tr><td class="matrix-ep-label">E${r + 1}</td>${cells}</tr>`;
     }
@@ -497,7 +534,7 @@ function openWriterMatrixModal() {
         <thead>
           <tr>
             <th>EP</th>
-            ${seasons.map(s => `<th>S${s.id}</th>`).join('')}
+            ${seasons.map(s => `<th>S${writerEsc(s.id)}</th>`).join('')}
           </tr>
         </thead>
         <tbody>
@@ -524,8 +561,8 @@ function openWriterMatrixModal() {
         <div class="matrix-poster-box" style="${posterBg}">
           <div class="matrix-poster-overlay"></div>
           <div class="matrix-poster-caption">
-            <span>${series.genre}</span>
-            <h4>${series.name}</h4>
+            <span>${writerEsc(series.genre)}</span>
+            <h4>${writerEsc(series.name)}</h4>
           </div>
         </div>
         <div class="matrix-meta-row">
@@ -777,7 +814,7 @@ function closeWriterMatrixModal() {
 function showWriterToast(title, msg) {
   const toast = document.getElementById('writer-toast');
   if (!toast) return;
-  toast.innerHTML = `<strong>${title}</strong><span>${msg}</span>`;
+  toast.innerHTML = `<strong>${writerEsc(title)}</strong><span>${writerEsc(msg)}</span>`;
   toast.classList.add('visible');
   setTimeout(() => toast.classList.remove('visible'), 3000);
 }

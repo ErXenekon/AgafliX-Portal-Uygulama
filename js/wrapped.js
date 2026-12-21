@@ -10,6 +10,34 @@ const wrappedState = {
   initialized: false
 };
 
+function wrappedEsc(s) {
+  if (typeof escapeHTML === 'function') return escapeHTML(s);
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function wrappedSafeMedia(url) {
+  if (!url || typeof url !== 'string') return '';
+  const t = url.trim();
+  if (!t) return '';
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(t)) return t;
+  const clean = typeof safeUrl === 'function' ? safeUrl(t) : t;
+  return clean ? encodeURI(clean) : '';
+}
+
+function wrappedSafeTheme(t) {
+  return /^[a-z0-9-]+$/i.test(String(t || '')) ? String(t) : 'theme-gold';
+}
+
+function wrappedSafeAccent(c) {
+  return /^#[0-9a-f]{3,8}$/i.test(String(c || '').trim()) ? String(c).trim() : '#FFD426';
+}
+
 const awardCeremony = {
   items: [],
   index: 0,
@@ -158,13 +186,13 @@ function renderWrappedView() {
 function buildSlideInnerHTML(slide, isAllMode = false) {
   const logosHTML = slide.heroLogos
     ? `<div class="wrapped-hero-logos">
-         ${slide.heroLogos.map(src => `<img src="${encodeURI(src)}" alt="Logo" />`).join('')}
+         ${slide.heroLogos.map(src => `<img src="${wrappedEsc(wrappedSafeMedia(src))}" alt="Logo" />`).join('')}
        </div>`
     : '';
 
   const highlightsHTML = slide.highlights
     ? `<div class="wrapped-highlights">
-         ${slide.highlights.map((h, i) => `<span class="wrapped-chip" style="animation-delay:${i * 90}ms">${h}</span>`).join('')}
+         ${slide.highlights.map((h, i) => `<span class="wrapped-chip" style="animation-delay:${i * 90}ms">${wrappedEsc(h)}</span>`).join('')}
        </div>`
     : '';
 
@@ -172,8 +200,8 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
     ? `<div class="wrapped-counters-row">
          ${slide.counters.map((c, i) => `
            <div class="wrapped-counter-box" style="animation-delay:${i * 110}ms">
-             <strong class="wrapped-anim-num" data-target="${c.num}">${isAllMode ? c.num : 0}</strong>
-             <span>${c.label}</span>
+             <strong class="wrapped-anim-num" data-target="${Number(c.num) || 0}">${isAllMode ? (Number(c.num) || 0) : 0}</strong>
+             <span>${wrappedEsc(c.label)}</span>
            </div>
          `).join('')}
        </div>`
@@ -181,23 +209,30 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
 
   const galleryHTML = slide.gallery
     ? `<div class="wrapped-gallery ${slide.gallery.length <= 2 ? 'cols-2' : slide.gallery.length === 3 ? 'cols-3' : ''}">
-         ${slide.gallery.map((g, i) => `
-           <figure class="wrapped-photo-card" style="animation-delay:${i * 65}ms" data-lightbox-src="${encodeURI(g.src)}" data-lightbox-cap="${g.caption}">
-             <img src="${encodeURI(g.src)}" alt="${g.caption}" loading="lazy" decoding="async" />
-             <figcaption>${g.caption}</figcaption>
+         ${slide.gallery.map((g, i) => {
+           const mediaSrc = wrappedSafeMedia(g.src);
+           return `
+           <figure class="wrapped-photo-card" style="animation-delay:${i * 65}ms" data-lightbox-src="${wrappedEsc(mediaSrc)}" data-lightbox-cap="${wrappedEsc(g.caption)}">
+             <img src="${wrappedEsc(mediaSrc)}" alt="${wrappedEsc(g.caption)}" loading="lazy" decoding="async" />
+             <figcaption>${wrappedEsc(g.caption)}</figcaption>
            </figure>
-         `).join('')}
+         `;
+         }).join('')}
        </div>`
     : '';
 
   const videosHTML = slide.videos
     ? `<div class="wrapped-videos-grid">
-         ${slide.videos.map((v, i) => `
+         ${slide.videos.map((v, i) => {
+           const vSrc = wrappedSafeMedia(v.src);
+           const pSrc = v.poster ? wrappedSafeMedia(v.poster) : '';
+           return `
            <div class="wrapped-video-card" style="animation-delay:${i * 120}ms">
-             <video src="${encodeURI(v.src)}" ${v.poster ? `poster="${encodeURI(v.poster)}"` : ''} controls playsinline muted loop preload="none"></video>
-             <div class="wrapped-video-title">🎬 ${v.title}</div>
+             <video src="${wrappedEsc(vSrc)}" ${pSrc ? `poster="${wrappedEsc(pSrc)}"` : ''} controls playsinline muted loop preload="none"></video>
+             <div class="wrapped-video-title">🎬 ${wrappedEsc(v.title)}</div>
            </div>
-         `).join('')}
+         `;
+         }).join('')}
        </div>`
     : '';
 
@@ -207,12 +242,12 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
              ${slide.awards.map((a, i) => `
                <article class="wrapped-award-card" style="animation-delay:${Math.min(i * 45, 500)}ms">
                  <div class="wrapped-award-avatar">
-                   <img src="${encodeURI(a.img)}" alt="${a.winner}" loading="lazy" decoding="async" />
+                   <img src="${wrappedEsc(wrappedSafeMedia(a.img))}" alt="${wrappedEsc(a.winner)}" loading="lazy" decoding="async" />
                  </div>
                  <div class="wrapped-award-info">
-                   <span class="wrapped-award-cat">🏆 ${a.title}</span>
-                   <h4>${a.winner}</h4>
-                   <p>${a.desc}</p>
+                   <span class="wrapped-award-cat">🏆 ${wrappedEsc(a.title)}</span>
+                   <h4>${wrappedEsc(a.winner)}</h4>
+                   <p>${wrappedEsc(a.desc)}</p>
                  </div>
                </article>
              `).join('')}
@@ -223,18 +258,21 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
   const contentAwardsHTML = slide.contentAwards
     ? (isAllMode
         ? `<div class="wrapped-content-awards">
-             ${slide.contentAwards.map((c, i) => `
+             ${slide.contentAwards.map((c, i) => {
+               const cImg = wrappedSafeMedia(c.img);
+               return `
                <article class="wrapped-oscar-card" style="animation-delay:${i * 120}ms">
-                 <div class="wrapped-oscar-img" data-lightbox-src="${encodeURI(c.img)}" data-lightbox-cap="${c.name}">
-                   <img src="${encodeURI(c.img)}" alt="${c.name}" loading="lazy" decoding="async" />
+                 <div class="wrapped-oscar-img" data-lightbox-src="${wrappedEsc(cImg)}" data-lightbox-cap="${wrappedEsc(c.name)}">
+                   <img src="${wrappedEsc(cImg)}" alt="${wrappedEsc(c.name)}" loading="lazy" decoding="async" />
                  </div>
                  <div class="wrapped-oscar-body">
-                   <span class="wrapped-award-cat">✨ ${c.category}</span>
-                   <h4>${c.name}</h4>
-                   <p>${c.desc}</p>
+                   <span class="wrapped-award-cat">✨ ${wrappedEsc(c.category)}</span>
+                   <h4>${wrappedEsc(c.name)}</h4>
+                   <p>${wrappedEsc(c.desc)}</p>
                  </div>
                </article>
-             `).join('')}
+             `;
+             }).join('')}
            </div>`
         : `<div id="wrapped-ceremony-root"></div>`)
     : '';
@@ -244,15 +282,15 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
          ${slide.leaderboard.map((p, i) => `
            <div class="wrapped-leader-row ${i < 3 ? 'top-three' : ''}" style="animation-delay:${i * 75}ms">
              <div class="wrapped-leader-rank">#${i + 1}</div>
-             <img src="${encodeURI(p.img)}" alt="${p.name}" class="wrapped-leader-avatar" loading="lazy" decoding="async" />
+             <img src="${wrappedEsc(wrappedSafeMedia(p.img))}" alt="${wrappedEsc(p.name)}" class="wrapped-leader-avatar" loading="lazy" decoding="async" />
              <div class="wrapped-leader-info">
-               <strong>${p.name}</strong>
+               <strong>${wrappedEsc(p.name)}</strong>
                <div class="wrapped-leader-tags">
-                 ${p.awards.map(t => `<span>🏅 ${t}</span>`).join('')}
+                 ${(p.awards || []).map(t => `<span>🏅 ${wrappedEsc(t)}</span>`).join('')}
                </div>
              </div>
              <div class="wrapped-leader-count">
-               <strong>${p.count}</strong>
+               <strong>${Number(p.count) || 0}</strong>
                <span>ÖDÜL</span>
              </div>
            </div>
@@ -267,14 +305,14 @@ function buildSlideInnerHTML(slide, isAllMode = false) {
     : '';
 
   return `
-    <div class="wrapped-slide-card ${slide.theme || 'theme-gold'}">
+    <div class="wrapped-slide-card ${wrappedSafeTheme(slide.theme)}">
       <div class="wrapped-slide-glow"></div>
       <div class="wrapped-slide-content">
-        <span class="wrapped-badge">${slide.badge}</span>
+        <span class="wrapped-badge">${wrappedEsc(slide.badge)}</span>
         ${logosHTML}
-        <h2 class="wrapped-title">${slide.title}</h2>
-        ${slide.subtitle ? `<p class="wrapped-subtitle">${slide.subtitle}</p>` : ''}
-        ${slide.body ? `<p class="wrapped-body">${slide.body}</p>` : ''}
+        <h2 class="wrapped-title">${wrappedEsc(slide.title)}</h2>
+        ${slide.subtitle ? `<p class="wrapped-subtitle">${wrappedEsc(slide.subtitle)}</p>` : ''}
+        ${slide.body ? `<p class="wrapped-body">${wrappedEsc(slide.body).replace(/\r?\n/g, '<br>')}</p>` : ''}
         ${highlightsHTML}
         ${countersHTML}
         ${ctaIntro}
@@ -299,7 +337,7 @@ function renderWrappedSlide() {
   if (progEl) {
     progEl.innerHTML = slides.map((s, i) => `
       <button class="wrapped-prog-seg ${i < idx ? 'done' : i === idx ? 'active' : ''}"
-        data-slide-idx="${i}" title="${s.title}" aria-label="${s.title}"></button>
+        data-slide-idx="${i}" title="${wrappedEsc(s.title)}" aria-label="${wrappedEsc(s.title)}"></button>
     `).join('');
     progEl.querySelectorAll('.wrapped-prog-seg').forEach(seg => {
       seg.addEventListener('click', () => {
@@ -314,7 +352,7 @@ function renderWrappedSlide() {
   if (pillsEl) {
     pillsEl.innerHTML = slides.map((s, i) => `
       <button class="wrapped-nav-pill ${i === idx ? 'active' : ''}" data-slide-idx="${i}">
-        ${i + 1}. ${s.badge}
+        ${i + 1}. ${wrappedEsc(s.badge)}
       </button>
     `).join('');
     pillsEl.querySelectorAll('.wrapped-nav-pill').forEach(pill => {
@@ -353,11 +391,11 @@ function renderWrappedAll() {
 
   const statsHTML = `
     <div class="wrapped-summary-stats">
-      ${AGAFLIX_WRAPPED_2026.stats.map(st => `
-        <div class="wrapped-summary-stat-card" style="--accent:${st.accent}">
-          <strong>${st.value}</strong>
-          <span>${st.label}</span>
-          <small>${st.sub}</small>
+      ${(AGAFLIX_WRAPPED_2026.stats || []).map(st => `
+        <div class="wrapped-summary-stat-card" style="--accent:${wrappedSafeAccent(st.accent)}">
+          <strong>${wrappedEsc(st.value)}</strong>
+          <span>${wrappedEsc(st.label)}</span>
+          <small>${wrappedEsc(st.sub)}</small>
         </div>
       `).join('')}
     </div>
@@ -438,12 +476,12 @@ function renderCeremonyStage() {
         ${items.map((a, i) => `
           <article class="wrapped-award-card" style="animation-delay:${Math.min(i * 35, 450)}ms">
             <div class="wrapped-award-avatar ${awardCeremony.isContent ? 'wide' : ''}">
-              <img src="${encodeURI(a.img)}" alt="${a.winner}" loading="lazy" />
+              <img src="${wrappedEsc(wrappedSafeMedia(a.img))}" alt="${wrappedEsc(a.winner)}" loading="lazy" />
             </div>
             <div class="wrapped-award-info">
-              <span class="wrapped-award-cat">🏆 ${a.category}</span>
-              <h4>${a.winner}</h4>
-              <p>${a.desc}</p>
+              <span class="wrapped-award-cat">🏆 ${wrappedEsc(a.category)}</span>
+              <h4>${wrappedEsc(a.winner)}</h4>
+              <p>${wrappedEsc(a.desc)}</p>
             </div>
           </article>
         `).join('')}
@@ -476,18 +514,18 @@ function renderCeremonyStage() {
       <div class="ceremony-announce-box" id="ceremony-announce">
         <div class="ceremony-trophy-icon">🏆</div>
         <span class="ceremony-kicker">2026 AGALAR ÖDÜLÜ</span>
-        <h3 class="ceremony-cat-title">${item.category}</h3>
+        <h3 class="ceremony-cat-title">${wrappedEsc(item.category)}</h3>
         <p class="ceremony-drumroll">Ve bu yılın kazananı...</p>
       </div>
 
       <div class="ceremony-winner-box" id="ceremony-winner">
         <div class="ceremony-winner-photo ${awardCeremony.isContent ? 'is-wide' : ''}">
-          <img src="${encodeURI(item.img)}" alt="${item.winner}" />
+          <img src="${wrappedEsc(wrappedSafeMedia(item.img))}" alt="${wrappedEsc(item.winner)}" />
         </div>
         <div class="ceremony-winner-text">
           <span class="ceremony-winner-label">✨ KAZANAN</span>
-          <h4>${item.winner}</h4>
-          <p>${item.desc}</p>
+          <h4>${wrappedEsc(item.winner)}</h4>
+          <p>${wrappedEsc(item.desc)}</p>
         </div>
       </div>
 

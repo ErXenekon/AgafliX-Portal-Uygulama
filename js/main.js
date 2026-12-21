@@ -17,6 +17,27 @@ const MONTHS_TR = [
 
 /* ===== NAVİGASYON ===== */
 function showPage(pageId) {
+  const adminPageActive = document.getElementById('page-admin')?.classList.contains('active');
+  if (
+    adminPageActive &&
+    pageId !== 'page-admin' &&
+    typeof window.hasUnsavedAdminContent === 'function' &&
+    window.hasUnsavedAdminContent() &&
+    window.AgafliXAdmin &&
+    typeof window.AgafliXAdmin.socialConfirm === 'function'
+  ) {
+    window.AgafliXAdmin.socialConfirm(
+      'Kaydedilmemiş Değişiklikler',
+      'Kaydedilmemiş değişiklikler var. Bu sayfadan çıkarsan değişiklikler kaybolacak. Devam edilsin mi?',
+      'Değişiklikleri Bırak'
+    ).then(ok => {
+      if (!ok) return;
+      if (typeof window.clearUnsavedAdminContent === 'function') window.clearUnsavedAdminContent();
+      showPage(pageId);
+    });
+    return;
+  }
+
   if (typeof leaveSocialPages === 'function') leaveSocialPages(pageId);
 
   pages.forEach(p => p.classList.toggle('active', p.id === pageId));
@@ -102,6 +123,9 @@ function renderProductionStudio(containerId, selectorId) {
   const selector = document.getElementById(selectorId);
   if (!container) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
+
   const productions = AGAFLIX_DATA.productions || [];
   if (productions.length === 0) {
     container.innerHTML = `<p style="color:var(--text-muted)">Şu anda yapım aşamasında proje yok.</p>`;
@@ -113,8 +137,8 @@ function renderProductionStudio(containerId, selectorId) {
 
   if (selector) {
     selector.innerHTML = productions.map(p => `
-      <button class="prod-select-btn ${p.id === selectedProdId ? 'active' : ''}" data-prod-id="${p.id}">
-        ${p.title.replace(/^AGAFLİX( BÜYÜK PROJE)?:\s*/i, '')}
+      <button class="prod-select-btn ${p.id === selectedProdId ? 'active' : ''}" data-prod-id="${esc(p.id)}">
+        ${esc(String(p.title || '').replace(/^AGAFLİX( BÜYÜK PROJE)?:\s*/i, ''))}
       </button>
     `).join('');
 
@@ -132,44 +156,49 @@ function renderProductionStudio(containerId, selectorId) {
     pending: { cls: 'pending', label: 'SIRADA' }
   };
 
-  const stagesHTML = currentProd.stages.map(st => {
-    const pill = pillMap[st.status] || pillMap.pending;
+  const stagesHTML = (currentProd.stages || []).map(st => {
+    const stStatus = pillMap[st.status] ? st.status : 'pending';
+    const pill = pillMap[stStatus];
+    const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
     return `
-      <div class="stage-row ${st.status}">
+      <div class="stage-row ${stStatus}">
         <div class="stage-row-left">
           <div class="stage-icon-box">
             ${getStageIconSVG(st.key)}
           </div>
           <div class="stage-info">
-            <div class="stage-title">${st.title}</div>
-            <div class="stage-desc">${st.desc}</div>
+            <div class="stage-title">${esc(st.title)}</div>
+            <div class="stage-desc">${esc(st.desc)}</div>
             <span class="stage-pill ${pill.cls}">${pill.label}</span>
           </div>
         </div>
 
         <div class="stage-row-right">
-          <div class="stage-time">${st.timeLabel}</div>
-          <div class="stage-percent">${st.percent}%</div>
+          <div class="stage-time">${esc(st.timeLabel)}</div>
+          <div class="stage-percent">${pct}%</div>
           <div class="stage-mini-bar">
-            <div class="stage-mini-fill" style="width:${st.percent}%"></div>
+            <div class="stage-mini-fill" style="width:${pct}%"></div>
           </div>
         </div>
       </div>
     `;
   }).join('');
 
+  const thumbUrl = cleanUrl(currentProd.thumbnail) || 'assets/logo.png';
+  const progressVal = Math.max(0, Math.min(100, Number(currentProd.progress) || 0));
+
   container.innerHTML = `
     <div class="studio-wrapper">
       <!-- Sol: Proje Kartı -->
       <div class="studio-left-card">
         <div class="studio-thumb-box">
-          <img src="${currentProd.thumbnail}" alt="${currentProd.title}" />
+          <img src="${esc(thumbUrl)}" alt="${esc(currentProd.title)}" />
           <div class="studio-thumb-overlay"></div>
           <div class="studio-badge-top">
             <span class="dot"></span>
             YAPIM AŞAMASINDA
           </div>
-          <button class="studio-play-btn" data-open-prod="${currentProd.id}" aria-label="Detayları aç">
+          <button class="studio-play-btn" data-open-prod="${esc(currentProd.id)}" aria-label="Detayları aç">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px">
               <polygon points="5 3 19 12 5 21 5 3"/>
             </svg>
@@ -178,19 +207,19 @@ function renderProductionStudio(containerId, selectorId) {
 
         <div class="studio-left-body">
           <div class="studio-stage-indicator">
-            ⚡ ${currentProd.activeStageLabel} (%${currentProd.progress})
+            ⚡ ${esc(currentProd.activeStageLabel)} (%${progressVal})
           </div>
-          <h3 class="studio-project-title">${currentProd.title}</h3>
-          <p class="studio-project-desc">${currentProd.description}</p>
+          <h3 class="studio-project-title">${esc(currentProd.title)}</h3>
+          <p class="studio-project-desc">${esc(currentProd.description)}</p>
 
           <div class="studio-left-footer">
-            <button class="studio-detail-btn" data-open-prod="${currentProd.id}">
+            <button class="studio-detail-btn" data-open-prod="${esc(currentProd.id)}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
               </svg>
               Detay &amp; Notlar
             </button>
-            <span class="studio-series-pill">${currentProd.game ? `🎮 ${currentProd.game}` : `🎬 ${currentProd.series}`}</span>
+            <span class="studio-series-pill">${currentProd.game ? `🎮 ${esc(currentProd.game)}` : `🎬 ${esc(currentProd.series)}`}</span>
           </div>
         </div>
       </div>
@@ -200,19 +229,19 @@ function renderProductionStudio(containerId, selectorId) {
         <div class="studio-stats-row">
           <div class="studio-stat-card">
             <span class="studio-stat-label">TOPLANAN EDİT / KLİP</span>
-            <span class="studio-stat-value yellow">${currentProd.clipsCount}</span>
+            <span class="studio-stat-value yellow">${esc(currentProd.clipsCount)}</span>
           </div>
           <div class="studio-stat-card">
             <span class="studio-stat-label">ÖZEL EDİT</span>
-            <span class="studio-stat-value yellow">${currentProd.specialEdits || '--'}</span>
+            <span class="studio-stat-value yellow">${esc(currentProd.specialEdits || '--')}</span>
           </div>
           <div class="studio-stat-card">
             <span class="studio-stat-label">YAYINLANMA TARİHİ</span>
-            <span class="studio-stat-value">${currentProd.publishDateLabel}</span>
+            <span class="studio-stat-value">${esc(currentProd.publishDateLabel)}</span>
           </div>
           <div class="studio-stat-card">
             <span class="studio-stat-label">BÖLÜM DAKİKASI</span>
-            <span class="studio-stat-value">${currentProd.durationLabel}</span>
+            <span class="studio-stat-value">${esc(currentProd.durationLabel)}</span>
           </div>
         </div>
 
@@ -234,15 +263,18 @@ function openProductionModal(prod) {
   const popup = document.getElementById('event-popup');
   if (!overlay || !popup) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const progressVal = Math.max(0, Math.min(100, Number(prod.progress) || 0));
+
   popup.innerHTML = `
     <button class="popup-close" id="popup-close-btn">✕</button>
     <span class="upcoming-type-badge type-video">YAPIM DETAYI</span>
-    <h3 class="popup-title">${prod.title}</h3>
-    <div class="popup-meta">📁 Seri: <strong style="color:var(--text)">${prod.series}</strong>${prod.game ? ` · 🎮 Oyun: <strong style="color:var(--text)">${prod.game}</strong>` : ''}</div>
-    <div class="popup-meta">📅 Hedef Yayın: <strong style="color:var(--yellow)">${prod.publishDateLabel}</strong> · ⚡ İlerleme: <strong style="color:var(--yellow)">%${prod.progress}</strong> · ✨ Özel Edit: <strong style="color:var(--yellow)">${prod.specialEdits || '--'}</strong></div>
+    <h3 class="popup-title">${esc(prod.title)}</h3>
+    <div class="popup-meta">📁 Seri: <strong style="color:var(--text)">${esc(prod.series)}</strong>${prod.game ? ` · 🎮 Oyun: <strong style="color:var(--text)">${esc(prod.game)}</strong>` : ''}</div>
+    <div class="popup-meta">📅 Hedef Yayın: <strong style="color:var(--yellow)">${esc(prod.publishDateLabel)}</strong> · ⚡ İlerleme: <strong style="color:var(--yellow)">%${progressVal}</strong> · ✨ Özel Edit: <strong style="color:var(--yellow)">${esc(prod.specialEdits || '--')}</strong></div>
     <div class="popup-desc">
       <strong style="display:block;margin-bottom:6px;color:var(--yellow)">Editör Notu:</strong>
-      ${prod.notes}
+      ${esc(prod.notes).replace(/\r?\n/g, '<br>')}
     </div>
   `;
 
@@ -449,13 +481,16 @@ function renderCalGrid() {
   const grid = document.getElementById('cal-grid');
   if (!grid) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const validTypes = new Set(['video', 'turnuva', 'ozel', 'stream']);
+
   const today = new Date();
   const firstDay = new Date(calYear, calMonth, 1).getDay();
   const startOffset = firstDay === 0 ? 6 : firstDay - 1;
   const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
 
   const eventMap = {};
-  AGAFLIX_DATA.events.forEach(ev => {
+  (AGAFLIX_DATA.events || []).forEach(ev => {
     if (!eventMap[ev.date]) eventMap[ev.date] = [];
     eventMap[ev.date].push(ev);
   });
@@ -471,13 +506,13 @@ function renderCalGrid() {
     const isToday = today.getFullYear() === calYear && today.getMonth() === calMonth && today.getDate() === day;
     const hasEvent = events.length > 0;
 
-    const dotsHTML = events.map(e => `<span class="cal-event-dot ${e.type}"></span>`).join('');
+    const dotsHTML = events.map(e => `<span class="cal-event-dot ${validTypes.has(e.type) ? e.type : 'video'}"></span>`).join('');
     const previewHTML = hasEvent
-      ? `<div class="cal-event-mini">${events[0].title}${events.length > 1 ? ` +${events.length - 1}` : ''}</div>`
+      ? `<div class="cal-event-mini">${esc(events[0].title)}${events.length > 1 ? ` +${events.length - 1}` : ''}</div>`
       : '';
 
     html += `
-      <div class="cal-day ${isToday ? 'today' : ''} ${hasEvent ? 'has-event' : ''}" ${hasEvent ? `data-date="${dateStr}"` : ''}>
+      <div class="cal-day ${isToday ? 'today' : ''} ${hasEvent ? 'has-event' : ''}" ${hasEvent ? `data-date="${esc(dateStr)}"` : ''}>
         <div class="cal-day-num">${day}</div>
         <div class="cal-event-dots">${dotsHTML}</div>
         ${previewHTML}
@@ -499,10 +534,13 @@ function renderUpcoming() {
   const list = document.getElementById('upcoming-list');
   if (!list) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const validTypes = new Set(['video', 'turnuva', 'ozel', 'stream']);
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const upcoming = AGAFLIX_DATA.events
+  const upcoming = (AGAFLIX_DATA.events || [])
     .filter(ev => new Date(ev.date) >= today)
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .slice(0, 6);
@@ -516,17 +554,18 @@ function renderUpcoming() {
     const d = new Date(ev.date);
     const day = d.getDate();
     const month = MONTHS_TR[d.getMonth()].slice(0, 3);
+    const evType = validTypes.has(ev.type) ? ev.type : 'video';
 
     return `
-      <div class="upcoming-item" data-date="${ev.date}">
+      <div class="upcoming-item" data-date="${esc(ev.date)}">
         <div class="upcoming-date-box">
           <span class="upcoming-date-day">${day}</span>
-          <span class="upcoming-date-month">${month}</span>
+          <span class="upcoming-date-month">${esc(month)}</span>
         </div>
         <div class="upcoming-info">
-          <span class="upcoming-type-badge type-${ev.type}">${typeLabel(ev.type)}</span>
-          <div class="upcoming-name">${ev.title}</div>
-          <div class="upcoming-game">🎮 ${ev.game}</div>
+          <span class="upcoming-type-badge type-${evType}">${esc(typeLabel(ev.type))}</span>
+          <div class="upcoming-name">${esc(ev.title)}</div>
+          <div class="upcoming-game">🎮 ${esc(ev.game)}</div>
         </div>
       </div>
     `;
@@ -534,7 +573,7 @@ function renderUpcoming() {
 
   list.querySelectorAll('.upcoming-item').forEach(item => {
     item.addEventListener('click', () => {
-      const evs = AGAFLIX_DATA.events.filter(e => e.date === item.dataset.date);
+      const evs = (AGAFLIX_DATA.events || []).filter(e => e.date === item.dataset.date);
       openEventPopup(evs, item.dataset.date);
     });
   });
@@ -549,23 +588,27 @@ function openEventPopup(events, dateStr) {
   const popup = document.getElementById('event-popup');
   if (!overlay || !popup || events.length === 0) return;
 
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const validTypes = new Set(['video', 'turnuva', 'ozel', 'stream']);
+
   const ev = events[0];
+  const evType = validTypes.has(ev.type) ? ev.type : 'video';
   const d = new Date(dateStr);
   const dateDisplay = d.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   const extraHTML = events.length > 1
     ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-        ${events.slice(1).map(e => `<div style="font-size:0.85rem;color:var(--text-muted);margin-top:4px">+ ${e.title} (${e.game})</div>`).join('')}
+        ${events.slice(1).map(e => `<div style="font-size:0.85rem;color:var(--text-muted);margin-top:4px">+ ${esc(e.title)} (${esc(e.game)})</div>`).join('')}
        </div>`
     : '';
 
   popup.innerHTML = `
     <button class="popup-close" id="popup-close-btn">✕</button>
-    <span class="upcoming-type-badge type-${ev.type}">${typeLabel(ev.type)}</span>
-    <h3 class="popup-title">${ev.title}</h3>
-    <div class="popup-meta">📅 ${dateDisplay}</div>
-    <div class="popup-meta">🎮 Oynanacak Oyun: <strong style="color:var(--yellow)">${ev.game}</strong></div>
-    <div class="popup-desc">${ev.description}</div>
+    <span class="upcoming-type-badge type-${evType}">${esc(typeLabel(ev.type))}</span>
+    <h3 class="popup-title">${esc(ev.title)}</h3>
+    <div class="popup-meta">📅 ${esc(dateDisplay)}</div>
+    <div class="popup-meta">🎮 Oynanacak Oyun: <strong style="color:var(--yellow)">${esc(ev.game)}</strong></div>
+    <div class="popup-desc">${esc(ev.description).replace(/\r?\n/g, '<br>')}</div>
     ${extraHTML}
   `;
 
@@ -592,24 +635,28 @@ function renderGames() {
   const grid = document.getElementById('games-grid');
   if (!grid) return;
 
-  grid.innerHTML = AGAFLIX_DATA.games.map(g => {
-    const statusCls = { 'tamamlandı': 'tamamlandı', 'devam ediyor': 'devam', 'yakında': 'yakında' }[g.status] || 'yakında';
-    const statusTxt = { 'tamamlandı': '✓ Tamamlandı', 'devam ediyor': '⚙ Devam Ediyor', 'yakında': '⏳ Yakında' }[g.status] || g.status;
-    const seriesHTML = g.series.map(s => `<span class="game-series-tag">${s}</span>`).join('');
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
+
+  grid.innerHTML = (AGAFLIX_DATA.games || []).map(g => {
+    const statusCls = { 'tamamlandı': 'tamamlandı', 'devam ediyor': 'devam', 'yakında': 'yakında', 'planlandı': 'yakında' }[g.status] || 'yakında';
+    const statusTxt = { 'tamamlandı': '✓ Tamamlandı', 'devam ediyor': '⚙ Devam Ediyor', 'yakında': '⏳ Yakında', 'planlandı': '⏳ Planlandı' }[g.status] || (g.status || '');
+    const seriesHTML = (g.series || []).map(s => `<span class="game-series-tag">${esc(s)}</span>`).join('');
+    const coverUrl = cleanUrl(g.cover) || 'assets/logo.png';
 
     return `
       <article class="game-card">
         <div class="game-cover-wrap">
-          <img src="${g.cover}" alt="${g.name}" loading="lazy" />
+          <img src="${esc(coverUrl)}" alt="${esc(g.name)}" loading="lazy" />
         </div>
         <div class="game-card-body">
           <div class="game-top-row">
-            <h3 class="game-name">${g.icon} ${g.name}</h3>
-            <span class="game-status ${statusCls}">${statusTxt}</span>
+            <h3 class="game-name">${esc(g.icon)} ${esc(g.name)}</h3>
+            <span class="game-status ${statusCls}">${esc(statusTxt)}</span>
           </div>
-          <p class="game-desc">${g.description}</p>
+          <p class="game-desc">${esc(g.description)}</p>
           <div class="game-footer">
-            <span>${g.contentCount} içerik</span>
+            <span>${Number(g.contentCount) || 0} içerik</span>
             <div>${seriesHTML}</div>
           </div>
         </div>
@@ -623,4 +670,5 @@ document.addEventListener('DOMContentLoaded', () => {
   initCalendarControls();
   showPage('page-home');
   if (typeof loadVideosFromServer === 'function') loadVideosFromServer();
+  if (typeof loadContentFromServer === 'function') loadContentFromServer();
 });

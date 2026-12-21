@@ -581,6 +581,80 @@
     }
   }
 
+  /* ==================== TÜM İÇERİK VERİTABANINDAN ==================== */
+
+  function applyChannelLinks(url) {
+    const clean = safeUrl(url);
+    if (!clean) return;
+    document.querySelectorAll('a[data-channel-link], a.nav-yt, .hero-actions a[href*="youtube.com"]').forEach(a => {
+      a.href = clean;
+    });
+  }
+
+  async function loadContentFromServer() {
+    try {
+      const records = await pb.collection('content').getFullList();
+      if (!Array.isArray(records) || records.length === 0) return;
+
+      let updated = false;
+      for (const rec of records) {
+        if (!rec || !rec.key || rec.data == null) continue;
+        const { key, data } = rec;
+
+        if (key === 'site') {
+          if (typeof data === 'object' && data.channelUrl) {
+            if (typeof AGAFLIX_DATA !== 'undefined') {
+              AGAFLIX_DATA.channelUrl = data.channelUrl;
+            }
+            applyChannelLinks(data.channelUrl);
+            updated = true;
+          }
+        } else if (key === 'productions') {
+          if (typeof AGAFLIX_DATA !== 'undefined' && Array.isArray(data)) {
+            AGAFLIX_DATA.productions = data;
+            updated = true;
+          }
+        } else if (key === 'events') {
+          if (typeof AGAFLIX_DATA !== 'undefined' && Array.isArray(data)) {
+            AGAFLIX_DATA.events = data;
+            updated = true;
+          }
+        } else if (key === 'games') {
+          if (typeof AGAFLIX_DATA !== 'undefined' && Array.isArray(data)) {
+            AGAFLIX_DATA.games = data;
+            updated = true;
+          }
+        } else if (key === 'agalar') {
+          if (typeof AGAFLIX_AGALAR !== 'undefined' && Array.isArray(data)) {
+            AGAFLIX_AGALAR.splice(0, AGAFLIX_AGALAR.length, ...data);
+            updated = true;
+          }
+        } else if (key === 'stories') {
+          if (typeof AGAFLIX_STORIES !== 'undefined' && data && typeof data === 'object') {
+            Object.keys(AGAFLIX_STORIES).forEach(k => delete AGAFLIX_STORIES[k]);
+            Object.assign(AGAFLIX_STORIES, data);
+            updated = true;
+          }
+        } else if (key === 'wrapped2026') {
+          if (typeof AGAFLIX_WRAPPED_2026 !== 'undefined' && data && typeof data === 'object') {
+            Object.keys(AGAFLIX_WRAPPED_2026).forEach(k => delete AGAFLIX_WRAPPED_2026[k]);
+            Object.assign(AGAFLIX_WRAPPED_2026, data);
+            updated = true;
+          }
+        }
+      }
+
+      if (updated) {
+        const activeId = getActivePageId();
+        if (activeId && activeId !== 'page-admin' && typeof showPage === 'function') {
+          showPage(activeId);
+        }
+      }
+    } catch (err) {
+      console.warn('İçerik sunucudan yüklenemedi, yerel veri kullanılıyor:', err);
+    }
+  }
+
   /* ==================== REALTIME ABONELİK TEMİZLİĞİ ==================== */
 
   function safeUnsub(fn) {
@@ -1143,19 +1217,41 @@
       return;
     }
 
+    const tabs = [
+      ['pending', 'Onay Bekleyenler & Üyeler'],
+      ['announcements', 'Duyurular'],
+      ['videos', 'Videolar'],
+      ['content:productions', 'Yapım Süreci'],
+      ['content:events', 'Takvim'],
+      ['content:games', 'Oyunlar'],
+      ['content:agalar', 'Agalar'],
+      ['content:stories', 'Yazar Köşesi'],
+      ['content:wrapped2026', 'Wrapped'],
+      ['content:site', 'Site']
+    ];
+
     root.innerHTML = `
       <div class="admin-tabs">
-        <button class="series-tab ${adminActiveTab === 'pending' ? 'active' : ''}" data-admin-tab="pending">Onay Bekleyenler &amp; Üyeler</button>
-        <button class="series-tab ${adminActiveTab === 'announcements' ? 'active' : ''}" data-admin-tab="announcements">Duyurular</button>
-        <button class="series-tab ${adminActiveTab === 'videos' ? 'active' : ''}" data-admin-tab="videos">Videolar</button>
+        ${tabs.map(([id, label]) => `<button class="series-tab ${adminActiveTab === id ? 'active' : ''}" data-admin-tab="${id}">${escapeHTML(label)}</button>`).join('')}
       </div>
       <div id="admin-msg" class="social-msg hidden"></div>
       <div id="admin-tab-content"></div>
     `;
 
     root.querySelectorAll('[data-admin-tab]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        adminActiveTab = btn.dataset.adminTab;
+      btn.addEventListener('click', async () => {
+        const nextTab = btn.dataset.adminTab;
+        if (nextTab === adminActiveTab) return;
+        if (typeof window.hasUnsavedAdminContent === 'function' && window.hasUnsavedAdminContent()) {
+          const ok = await socialConfirm(
+            'Kaydedilmemiş Değişiklikler',
+            'Kaydedilmemiş değişiklikler var. Bu sekmeden çıkarsan değişiklikler kaybolacak. Devam edilsin mi?',
+            'Değişiklikleri Bırak'
+          );
+          if (!ok) return;
+          if (typeof window.clearUnsavedAdminContent === 'function') window.clearUnsavedAdminContent();
+        }
+        adminActiveTab = nextTab;
         initAdminPage();
       });
     });
@@ -1163,6 +1259,15 @@
     if (adminActiveTab === 'pending') renderAdminUsersTab();
     else if (adminActiveTab === 'announcements') renderAdminAnnouncementsTab();
     else if (adminActiveTab === 'videos') renderAdminVideosTab();
+    else if (adminActiveTab.startsWith('content:')) {
+      const key = adminActiveTab.slice('content:'.length);
+      const tabContent = document.getElementById('admin-tab-content');
+      if (typeof window.renderContentEditor === 'function') {
+        window.renderContentEditor(tabContent, key);
+      } else if (tabContent) {
+        tabContent.innerHTML = `<div class="social-empty">İçerik düzenleyici yüklenemedi.</div>`;
+      }
+    }
   }
 
   // --- ADMIN SEKME A: ONAY BEKLEYENLER & ÜYELER ---
@@ -1789,6 +1894,7 @@
   window.safeUrl = safeUrl;
   window.youtubeId = youtubeId;
   window.loadVideosFromServer = loadVideosFromServer;
+  window.loadContentFromServer = loadContentFromServer;
   window.renderVideoComments = renderVideoComments;
   window.unsubscribeVideoComments = unsubscribeVideoComments;
   window.leaveSocialPages = leaveSocialPages;
@@ -1796,4 +1902,13 @@
   window.initAnnouncementsPage = initAnnouncementsPage;
   window.initAdminPage = initAdminPage;
   window.renderHomeAnnouncementBar = renderHomeAnnouncementBar;
+  window.AgafliXAdmin = {
+    pb,
+    escapeHTML,
+    safeUrl,
+    socialConfirm,
+    setStatusMsg,
+    formatError,
+    loadContentFromServer
+  };
 })();
