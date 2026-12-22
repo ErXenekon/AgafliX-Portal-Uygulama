@@ -165,12 +165,14 @@ function showWriterHome() {
           <p>${writerEsc(item.desc || 'Açıklama bulunmuyor.')}</p>
           <div class="writer-series-footer">
             <span class="writer-read-link">Okumaya Başla →</span>
-            ${scoreBadge}
+            <span class="score-pair"><span class="score-member hidden" data-rate-avg="${writerEsc((item.chapters || []).map(c => `bolum:${c.id}`).join(' '))}"></span>${scoreBadge}</span>
           </div>
         </div>
       </article>
     `;
   }).join('');
+
+  if (typeof applyScores === 'function') applyScores(grid);
 
   grid.querySelectorAll('.writer-series-card').forEach(card => {
     card.addEventListener('click', () => openWriterSeries(card.dataset.seriesId));
@@ -200,6 +202,8 @@ function renderWriterDetail() {
   const circ = 2 * Math.PI * 30;
   const offset = avg ? circ - (circ * (parseFloat(avg) / 10)) : circ;
 
+  const memberHTML = `<span class="score-member hidden" data-rate-avg="${writerEsc((series.chapters || []).map(c => `bolum:${c.id}`).join(' '))}"></span>`;
+
   const avgRingHTML = avg
     ? `
       <div class="writer-header-score">
@@ -214,10 +218,11 @@ function renderWriterDetail() {
         <div>
           <span class="writer-ring-label">GENEL ORTALAMA</span>
           <strong style="color:${scoreColor.stroke};font-size:0.85rem">${scoreColor.label}</strong>
+          <div>${memberHTML}</div>
         </div>
       </div>
     `
-    : `<div class="writer-header-score"><span style="color:var(--text-muted);font-size:0.85rem">Henüz Puanlanmadı</span></div>`;
+    : `<div class="writer-header-score"><span style="color:var(--text-muted);font-size:0.85rem">Henüz Puanlanmadı</span>${memberHTML}</div>`;
 
   const credits = [
     series.screenwriter ? `✍️ Senarist: <strong>${writerEsc(series.screenwriter)}</strong>` : '',
@@ -238,6 +243,7 @@ function renderWriterDetail() {
       </div>
       ${avgRingHTML}
     `;
+    if (typeof applyScores === 'function') applyScores(headerCard);
   }
 
   switchWriterSubTab(writerState.activeSubTab);
@@ -324,10 +330,12 @@ function renderWriterSeasonsAndChapters(series) {
           <span class="writer-chap-num">BÖLÜM ${idx + 1}</span>
           <strong>${writerEsc(ch.title)}</strong>
         </div>
-        ${badge}
+        <span class="score-pair">${badge}<span class="score-member hidden" data-rate-avg="bolum:${writerEsc(ch.id)}"></span></span>
       </button>
     `;
   }).join('');
+
+  if (typeof applyScores === 'function') applyScores(listEl);
 
   listEl.querySelectorAll('.writer-chapter-item').forEach(btn => {
     btn.addEventListener('click', () => {

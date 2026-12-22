@@ -1153,19 +1153,28 @@
 
   let scoresUid = null;
   let scoresSeq = 0;
-  let averages = new Map(); // içerik anahtarı -> ortalama
+  let ratingsByItem = new Map(); // içerik anahtarı -> [{ user, score }]
 
   function applyScores(root = document) {
     root.querySelectorAll('[data-rate-item]').forEach(wrap => {
-      const avg = averages.get(wrap.dataset.rateItem);
-      const look = avg == null ? null : scoreLook(avg);
-      wrap.querySelector('.score-card')?.remove();
-      if (look) wrap.insertAdjacentHTML('beforeend', `<span class="score-badge score-card" style="${look.style}" role="img" aria-label="Üye puanı ${look.text}, ${look.word}">${look.text}</span>`);
+      const list = ratingsByItem.get(wrap.dataset.rateItem) || [];
+      const look = list.length ? scoreLook(averageOf(list)) : null;
+      const mine = list.find(r => r.user === scoresUid)?.score;
+      wrap.querySelector('.score-cards')?.remove();
+      if (look) wrap.insertAdjacentHTML('beforeend', `<div class="score-cards"><span class="score-badge score-card" style="${look.style}" role="img" aria-label="Üye puanı ${look.text}, ${look.word}">${look.text}</span>${mine ? `<span class="score-mine" style="${scoreLook(mine).style}">Sen <strong>${mine}</strong></span>` : ''}</div>`);
       // role="button" kartta içerik okunmaz: puan kartın adına da yazılır
       const button = wrap.closest('[role="button"][aria-label]');
       if (!button) return;
       button.dataset.label ||= button.getAttribute('aria-label');
-      button.setAttribute('aria-label', button.dataset.label + (look ? `, üye puanı ${look.text}` : ''));
+      button.setAttribute('aria-label', button.dataset.label + (look ? `, üye puanı ${look.text}` : '') + (mine ? `, senin puanın ${mine}` : ''));
+    });
+    // Yazar Köşesi: editör puanının yanında üye puanı (seride bütün bölümlerin puanları birlikte)
+    root.querySelectorAll('[data-rate-avg]').forEach(el => {
+      const list = el.dataset.rateAvg.split(' ').flatMap(item => ratingsByItem.get(item) || []);
+      const look = scoreLook(averageOf(list));
+      el.classList.toggle('hidden', !list.length);
+      el.style.cssText = look.style;
+      el.innerHTML = `Üye <strong>${look.text}</strong>`;
     });
   }
 
@@ -1175,15 +1184,13 @@
     if (uid === scoresUid) return;
     scoresUid = uid;
     const seq = ++scoresSeq;
-    averages = new Map();
+    ratingsByItem = new Map();
     applyScores();
     if (!uid) return;
     try {
-      const rows = await pb.collection('ratings').getFullList({ fields: 'item,score', requestKey: null });
+      const rows = await pb.collection('ratings').getFullList({ fields: 'item,user,score', requestKey: null });
       if (seq !== scoresSeq) return;
-      const byItem = new Map();
-      rows.forEach(r => byItem.set(r.item, [...(byItem.get(r.item) || []), r]));
-      byItem.forEach((list, item) => averages.set(item, averageOf(list)));
+      rows.forEach(r => ratingsByItem.set(r.item, [...(ratingsByItem.get(r.item) || []), r]));
       applyScores();
     } catch (err) {
       if (err.status !== 404) console.warn('Puanlar alınamadı:', err);
@@ -1242,8 +1249,7 @@
       if (mySeq !== seq) return;
       // Pencere kapanmış olsa da karttaki ortalama güncellensin
       if (scoresUid === uid) {
-        if (res.length) averages.set(item, averageOf(res));
-        else averages.delete(item);
+        ratingsByItem.set(item, res);
         applyScores();
       }
       if (keep) list = res;

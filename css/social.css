@@ -1729,7 +1729,13 @@
 /* --score-bg: puanın kademe rengi (social.js scoreLook); puansızda gri */
 .score-badge { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 3px; border-radius: 4px; background: var(--score-bg, #8A8A96); color: #09090C; font-size: 0.74rem; font-weight: 800; }
 .score-lg { width: 68px; height: 68px; border-radius: 10px; font-size: 1.7rem; }
-.score-card { position: absolute; left: 10px; bottom: 10px; z-index: 2; min-width: 32px; height: 32px; font-size: 0.85rem; }
+.score-cards { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: flex; align-items: stretch; gap: 6px; }
+.score-mine { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--score-bg); border-radius: 4px; background: rgba(9, 9, 12, 0.88); color: #fff; font-size: 0.75rem; font-weight: 700; }
+.score-mine strong, .score-member strong { color: var(--score-bg); }
+.score-member { white-space: nowrap; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); }
+.score-pair { display: flex; align-items: center; gap: 10px; }
+.writer-chapter-item .score-pair { flex: none; flex-direction: column; align-items: flex-end; gap: 4px; }
+.score-card { min-width: 32px; height: 32px; font-size: 0.85rem; }
 .comment-head .score-badge { margin-right: auto; }
 .rating-box { margin: 12px 0 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); }
 .rating-summary { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; }
