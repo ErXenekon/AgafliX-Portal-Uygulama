@@ -489,9 +489,10 @@
 }
 
 /* ==================== SOHBET SAYFASI ==================== */
-.chat-page-section {
-  padding-top: 24px;
-  padding-bottom: 24px;
+/* id: telefondaki .container kuralı dikey boşluğu sıfırlamasın */
+#page-chat .chat-page-section {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 .chat-shell {
@@ -500,8 +501,8 @@
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 210px);
-  height: calc(100dvh - 210px);
+  height: calc(100vh - 100px);
+  height: calc(100dvh - 100px);
   min-height: 420px;
   max-height: 760px;
   overflow: hidden;
@@ -1042,14 +1043,7 @@
     grid-template-columns: 1fr;
   }
 
-  .chat-page-section {
-    padding-top: 14px;
-    padding-bottom: 14px;
-  }
-
   .chat-shell {
-    height: calc(100dvh - 195px);
-    min-height: 360px;
     max-height: none;
   }
 
@@ -1701,20 +1695,13 @@
   .nav-account-menu.from-bottom { right: 12px; bottom: calc(var(--bnav) + 8px); }
   .app-update-bar { bottom: calc(12px + var(--bnav)); }
   .writer-toast { bottom: calc(12px + var(--bnav)); }
-  .chat-shell { height: calc(100dvh - 230px - var(--bnav)); min-height: 320px; }
+  .chat-shell { height: calc(100dvh - 136px - var(--bnav)); min-height: 0; }
 }
 
-@media (max-width: 600px) {
-  .chat-shell { height: calc(100dvh - 215px - var(--bnav)); }
-}
-
-/* Klavye açıkken (main.js body.kb-open ekler) başlık ve alt menü yer kaplamasın */
+/* Klavye açıkken (main.js body.kb-open ekler) alt menü yer kaplamasın */
 @media (max-width: 768px) {
   body.kb-open { --bnav: 0px; }
   .kb-open .bottom-nav { display: none; }
-  .kb-open #page-chat .section-header { display: none; }
-  .kb-open .chat-page-section { padding-top: 10px; padding-bottom: 10px; }
-  .kb-open .chat-shell { height: calc(100dvh - 134px); min-height: 0; }
 }
 
 /* .section yan boşluğu sıfırladığından içerik masaüstünde kenara yapışıyordu */
