@@ -299,6 +299,7 @@ function openProductionModal(prod) {
       <strong style="display:block;margin-bottom:6px;color:var(--yellow)">Editör Notu:</strong>
       ${esc(prod.notes).replace(/\r?\n/g, '<br>')}
     </div>
+    <div id="video-comments"></div>
   `;
 
   overlay.classList.add('visible');
@@ -306,6 +307,10 @@ function openProductionModal(prod) {
 
   document.getElementById('popup-close-btn')?.addEventListener('click', closePopup);
   overlay.onclick = closePopup;
+
+  if (prod.id && typeof renderVideoComments === 'function') {
+    renderVideoComments(document.getElementById('video-comments'), `yapim:${prod.id}`);
+  }
 }
 
 /* ===== VİDEOLAR ===== */
@@ -668,14 +673,16 @@ function renderGames() {
   const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
   const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
 
-  grid.innerHTML = (AGAFLIX_DATA.games || []).map(g => {
-    const statusCls = { 'tamamlandı': 'tamamlandı', 'devam ediyor': 'devam', 'yakında': 'yakında', 'planlandı': 'yakında' }[g.status] || 'yakında';
-    const statusTxt = { 'tamamlandı': '✓ Tamamlandı', 'devam ediyor': '⚙ Devam Ediyor', 'yakında': '⏳ Yakında', 'planlandı': '⏳ Planlandı' }[g.status] || (g.status || '');
+  const games = AGAFLIX_DATA.games || [];
+  if (typeof assignGameIds === 'function') assignGameIds(games);
+
+  grid.innerHTML = games.map((g, i) => {
+    const [statusCls, statusTxt] = gameStatus(g);
     const seriesHTML = (g.series || []).map(s => `<span class="game-series-tag">${esc(s)}</span>`).join('');
     const coverUrl = cleanUrl(g.cover) || 'assets/logo.png';
 
     return `
-      <article class="game-card">
+      <article class="game-card" data-game="${i}" tabindex="0" role="button" aria-label="${esc(g.name)} ayrıntıları">
         <div class="game-cover-wrap">
           <img src="${esc(coverUrl)}" alt="${esc(g.name)}" loading="lazy" />
         </div>
@@ -693,6 +700,53 @@ function renderGames() {
       </article>
     `;
   }).join('');
+
+  grid.querySelectorAll('[data-game]').forEach(card => {
+    const open = () => openGameModal(games[Number(card.dataset.game)]);
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      open();
+    });
+  });
+}
+
+function gameStatus(g) {
+  const cls = { 'tamamlandı': 'tamamlandı', 'devam ediyor': 'devam', 'yakında': 'yakında', 'planlandı': 'yakında' }[g.status] || 'yakında';
+  const txt = { 'tamamlandı': '✓ Tamamlandı', 'devam ediyor': '⚙ Devam Ediyor', 'yakında': '⏳ Yakında', 'planlandı': '⏳ Planlandı' }[g.status] || (g.status || '');
+  return [cls, txt];
+}
+
+function openGameModal(g) {
+  const overlay = document.getElementById('popup-overlay');
+  const popup = document.getElementById('event-popup');
+  if (!overlay || !popup || !g) return;
+
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
+  const cleanUrl = typeof safeUrl === 'function' ? safeUrl : (u => String(u || ''));
+  const [statusCls, statusTxt] = gameStatus(g);
+
+  popup.innerHTML = `
+    <button class="popup-close" id="popup-close-btn" aria-label="Kapat">✕</button>
+    <img src="${esc(cleanUrl(g.cover) || 'assets/logo.png')}" alt="${esc(g.name)}" class="popup-video-cover" />
+    <span class="game-status ${statusCls}">${esc(statusTxt)}</span>
+    <h3 class="popup-title">${esc(g.icon)} ${esc(g.name)}</h3>
+    <div class="popup-desc">${esc(g.description).replace(/\r?\n/g, '<br>')}</div>
+    <div id="video-comments"></div>
+  `;
+
+  overlay.classList.add('visible');
+  popup.classList.add('visible');
+
+  const closeBtn = document.getElementById('popup-close-btn');
+  closeBtn.addEventListener('click', closePopup);
+  closeBtn.focus({ preventScroll: true });
+  overlay.onclick = closePopup;
+
+  if (g.id && typeof renderVideoComments === 'function') {
+    renderVideoComments(document.getElementById('video-comments'), `oyun:${g.id}`.slice(0, 100));
+  }
 }
 
 /* ===== BAŞLAT ===== */

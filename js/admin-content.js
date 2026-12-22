@@ -167,6 +167,7 @@
       title: 'Oyunlar',
       itemTitle: it => `${it.icon || '🎮'} ${it.name || 'Yeni Oyun'}`,
       fields: [
+        { k: 'id', label: 'ID', type: 'id', prefix: 'oyun-' },
         { k: 'name', label: 'Oyun Adı', type: 'text', required: true },
         { k: 'cover', label: 'Kapak Görseli', type: 'image' },
         { k: 'icon', label: 'İkon (Emoji)', type: 'text', placeholder: '🎮' },
@@ -420,6 +421,9 @@
     } else if (schema.kind === 'object') {
       if (!currentData || typeof currentData !== 'object' || Array.isArray(currentData)) currentData = {};
     }
+
+    // Kimliksiz oyunlara sayfadakiyle aynı kimlik; "kaydedilmemiş" saymaz
+    if (key === 'games') window.assignGameIds(currentData);
 
     // Durum
     let jsonMode = schema.kind === 'jsonOnly';
@@ -1066,6 +1070,8 @@
           }
         }
       }
+
+      if (key === 'games' && Array.isArray(currentData)) window.assignGameIds(currentData);
 
       saveBtn.disabled = true;
       const origLabel = saveBtn.textContent;

@@ -104,6 +104,7 @@ function getSeriesCoverBg(item) {
 function showWriterHome() {
   writerState.currentSeriesId = null;
   writerState.currentChapterId = null;
+  if (typeof unsubscribeVideoComments === 'function') unsubscribeVideoComments();
 
   document.getElementById('writer-home-view')?.classList.remove('hidden');
   document.getElementById('writer-detail-view')?.classList.add('hidden');
@@ -343,6 +344,7 @@ function renderWriterChapterView(series) {
 
   const ch = (series.chapters || []).find(c => c.id === writerState.currentChapterId);
   if (!ch) {
+    if (typeof unsubscribeVideoComments === 'function') unsubscribeVideoComments();
     readerEl.innerHTML = `
       <div class="writer-empty-box" style="min-height:320px;display:flex;flex-direction:column;justify-content:center;align-items:center">
         <p>Okumak için soldan bir bölüm seçin.</p>
@@ -432,7 +434,12 @@ function renderWriterChapterView(series) {
       <div class="writer-story-content">${writerMultiline(ch.content || '')}</div>
     </article>
     ${evalHTML}
+    <div id="writer-social" class="writer-eval-card"></div>
   `;
+
+  if (typeof renderVideoComments === 'function') {
+    renderVideoComments(document.getElementById('writer-social'), `bolum:${ch.id}`);
+  }
 
   document.getElementById('writer-copy-btn')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(`${ch.title}\n\n${ch.content || ''}`).then(() => {

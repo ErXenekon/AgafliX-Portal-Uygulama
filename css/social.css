@@ -1724,3 +1724,32 @@
 @media (min-width: 769px) {
   .section.container { padding-left: 24px; padding-right: 24px; }
 }
+
+/* ==================== ÜYE PUANI ==================== */
+.rating-box { margin-bottom: 18px; }
+.rating-avg { font-size: 0.82rem; font-weight: 700; color: var(--text-muted); }
+.rating-buttons { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+@media (min-width: 600px) { .rating-buttons { grid-template-columns: repeat(10, 1fr); } }
+.rating-btn { min-width: 0; height: 40px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--text); font-weight: 700; }
+.rating-btn[aria-pressed="true"] { background: var(--yellow); border-color: var(--yellow); color: #09090C; }
+.rating-box .social-msg { margin: 8px 0 0; }
+#writer-social { margin-top: 16px; }
+#writer-social .video-comments-section { margin-top: 0; padding-top: 0; border-top: 0; }
+.game-card { cursor: pointer; }
+
+/* ==================== STICKER ==================== */
+.chat-stickers { border-top: 1px solid var(--border); background: var(--bg-surface); padding: 8px; }
+.chat-stickers-head { display: flex; gap: 8px; margin-bottom: 8px; }
+.chat-stickers-head .btn { min-height: 36px; }
+.chat-stickers-head .chat-reply-cancel { margin-left: auto; }
+.chat-stickers [aria-pressed="true"] { border-color: var(--yellow); color: var(--yellow); }
+.chat-sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; max-height: min(220px, 30dvh); overflow-y: auto; }
+.chat-sticker-grid > div { grid-column: 1 / -1; }
+.chat-sticker-item { position: relative; aspect-ratio: 1; padding: 4px; border-radius: 10px; }
+.chat-sticker-item:hover, .chat-sticker-item:focus-visible { background: var(--bg-elevated); }
+.chat-sticker-item:disabled { opacity: 0.35; }
+.chat-sticker-item img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.chat-sticker-item span { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--red); color: #fff; font-size: 0.7rem; line-height: 20px; }
+.chat-row .chat-bubble.sticker { background: transparent; border-color: transparent; padding: 2px; }
+.chat-row.mentioned .chat-bubble.sticker { border-color: var(--yellow); }
+.chat-sticker img { display: block; width: 140px; height: 140px; object-fit: contain; pointer-events: none; }

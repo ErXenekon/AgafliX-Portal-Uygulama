@@ -19,6 +19,8 @@
   // Video yorum modalı durumu
   let activeCommentSlug = null;
   let activeCommentContainer = null;
+  let commentGen = 0; // yeni içerik ya da çıkışta artar; yavaş gelen eski yanıt yazamaz
+  const commentDrafts = new Map(); // "üye içerik" -> yazılmakta olan yorum (yeniden çizimde kaybolmasın)
 
   // Sohbet durumu
   let chatMessagesCache = [];
@@ -27,6 +29,7 @@
   // messages.video alanıyla aynı (sunucu/pb_migrations/1766301000)
   const VIDEO_TYPES = ['video/mp4', 'video/webm'];
   const VIDEO_MAX = 50 * 1024 * 1024;
+  const STICKER_MAX = 1024 * 1024; // stickers.file ile aynı (sunucu/pb_migrations/1766301400)
 
   // Admin durumu
   let adminActiveTab = 'pending';
@@ -192,6 +195,16 @@
     let n = 2;
     while (taken.has(`${base}-${n}`)) n++;
     return `${base}-${n}`;
+  }
+
+  // Kimliği olmayan (ya da çakışan) oyuna addan kararlı kimlik: yorum ve puanlar buna bağlı
+  function assignGameIds(games) {
+    const own = new Set(games.map(g => g.id && String(g.id)).filter(Boolean));
+    const used = new Set();
+    games.forEach(g => {
+      if (!g.id || used.has(String(g.id))) g.id = generateSlug(g.name || 'oyun', [...own, ...used]);
+      used.add(String(g.id));
+    });
   }
 
   /* ==================== ÖZEL MODAL & ONAY KUTUSU ==================== */
@@ -571,7 +584,7 @@
   }
 
   // Telefon fotoğrafları 5 MB'ı aşabilir: yüklemeden önce en fazla 512 px'e küçült
-  async function resizeImage(file, max = 512) {
+  async function resizeImage(file, max = 512, fallback = 'image/jpeg') {
     const url = URL.createObjectURL(file);
     try {
       const img = new Image();
@@ -584,7 +597,7 @@
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       const encode = type => new Promise(res => canvas.toBlob(res, type, 0.85));
       let blob = await encode('image/webp');
-      if (blob && blob.type !== 'image/webp') blob = await encode('image/jpeg'); // WebP üretemeyen tarayıcı PNG döndürür
+      if (blob && blob.type !== 'image/webp') blob = await encode(fallback); // WebP üretemeyen tarayıcı PNG döndürür
       if (!blob) throw new Error('toBlob');
       return new File([blob], `foto.${blob.type.split('/')[1]}`, { type: blob.type });
     } finally {
@@ -818,6 +831,7 @@
     if (adminBtn) {
       adminBtn.classList.toggle('hidden', !isAdmin());
     }
+    document.getElementById('games-add-btn')?.classList.toggle('hidden', !isAdmin());
 
     const accBtn = document.getElementById('nav-account-btn');
     if (!accBtn) return;
@@ -904,6 +918,10 @@
   }
 
   function bindNavAccount() {
+    document.getElementById('games-add-btn')?.addEventListener('click', () => {
+      adminActiveTab = 'content:games';
+      showPage('page-admin');
+    });
     const accBtn = document.getElementById('nav-account-btn');
     if (accBtn) {
       accBtn.addEventListener('click', e => {
@@ -937,12 +955,12 @@
     // Profil kaydı da buraya düşer: kaydedilmemiş admin değişikliklerini silme
     if (pageId === 'page-admin' && !window.hasUnsavedAdminContent?.()) initAdminPage();
 
-    // Açık video yorumları varsa yenile
-    const popup = document.getElementById('event-popup');
-    const commentsBox = document.getElementById('video-comments');
-    if (popup && popup.classList.contains('visible') && commentsBox && activeCommentSlug) {
-      renderVideoComments(commentsBox, activeCommentSlug);
-      renderVideoMarks(document.getElementById('video-marks'), activeCommentSlug);
+    // Açık yorum alanı (pencere ya da senaryo bölümü) varsa yenile
+    const box = activeCommentContainer;
+    if (box && box.isConnected && activeCommentSlug) {
+      const marks = document.getElementById('video-marks');
+      if (marks) renderVideoMarks(marks, activeCommentSlug);
+      renderVideoComments(box, activeCommentSlug);
     }
   }
 
@@ -1073,6 +1091,7 @@
   }
 
   function unsubscribeVideoComments() {
+    commentGen++;
     safeUnsub(unsubComments);
     unsubComments = null;
     activeCommentSlug = null;
@@ -1080,6 +1099,7 @@
   }
 
   function leaveSocialPages(nextPageId) {
+    if (nextPageId !== 'page-writer' && activeCommentContainer?.closest('#page-writer')) unsubscribeVideoComments();
     if (nextPageId !== 'page-chat') {
       document.querySelectorAll('.chat-video').forEach(v => v.pause());
       safeUnsub(unsubChat);
@@ -1115,8 +1135,65 @@
     `;
   }
 
+  // Puan kutusu: ratings koleksiyonu yoksa (eski sunucu) gizli kalır
+  async function renderRating(box, item, alive) {
+    let list = [];
+    let busy = false;
+    const msgEl = box.querySelector('.social-msg');
+    const avgEl = box.querySelector('.rating-avg');
+    const uid = currentUser().id;
+    const mine = () => list.find(r => r.user === uid);
+
+    const paint = () => {
+      const avg = list.reduce((sum, r) => sum + r.score, 0) / list.length;
+      avgEl.textContent = list.length
+        ? `${avg.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / 10 · ${list.length} puan`
+        : 'Henüz puan yok';
+      const score = mine()?.score;
+      box.querySelectorAll('[data-score]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.score) === score)));
+    };
+    const load = async () => {
+      const res = await pb.collection('ratings').getFullList({ filter: pb.filter('item = {:i}', { i: item }), requestKey: null });
+      if (!alive()) return;
+      list = res;
+      paint();
+      box.classList.remove('hidden');
+    };
+
+    box.addEventListener('click', async e => {
+      const btn = e.target.closest('[data-score]');
+      // detail > 1: çift dokunuşun ikincisi puanı geri kaldırmasın
+      if (!btn || busy || e.detail > 1) return;
+      busy = true;
+      box.setAttribute('aria-busy', 'true');
+      setStatusMsg(msgEl, '');
+      const score = Number(btn.dataset.score);
+      const old = mine();
+      try {
+        if (old && old.score === score) await pb.collection('ratings').delete(old.id);
+        else if (old) await pb.collection('ratings').update(old.id, { score });
+        else await pb.collection('ratings').create({ item, user: uid, score });
+        await load();
+      } catch (err) {
+        await load().catch(() => {}); // başka cihazda değişmiş olabilir
+        setStatusMsg(msgEl, formatError(err, 'Puan kaydedilemedi.'), 'error');
+      } finally {
+        busy = false;
+        box.removeAttribute('aria-busy');
+      }
+    });
+
+    try {
+      await load();
+    } catch (err) {
+      if (err.status !== 404) console.warn('Puanlar yüklenemedi:', err);
+    }
+  }
+
   async function renderVideoComments(container, slug) {
     if (!container || !slug) return;
+    const gen = ++commentGen;
+    const alive = () => gen === commentGen;
     safeUnsub(unsubComments);
     unsubComments = null;
     activeCommentSlug = slug;
@@ -1128,8 +1205,19 @@
       return;
     }
 
+    const draftKey = `${currentUser().id} ${slug}`;
     container.innerHTML = `
       <div class="video-comments-section">
+        <div class="rating-box hidden">
+          <div class="comments-header-row">
+            <h4 class="comments-heading">Üye puanı</h4>
+            <span class="rating-avg" aria-live="polite"></span>
+          </div>
+          <div class="rating-buttons" role="group" aria-label="10 üzerinden puanın">
+            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button type="button" class="rating-btn" data-score="${n}" aria-pressed="false" aria-label="${n} puan">${n}</button>`).join('')}
+          </div>
+          <div class="social-msg hidden"></div>
+        </div>
         <div class="comments-header-row">
           <h4 class="comments-heading">Yorumlar (<span id="comments-count">0</span>)</h4>
         </div>
@@ -1197,9 +1285,13 @@
       }
     });
 
+    inputEl.value = commentDrafts.get(draftKey) || '';
+    charCountEl.textContent = `${inputEl.value.length} / 1000`;
     inputEl.addEventListener('input', () => {
       charCountEl.textContent = `${inputEl.value.length} / 1000`;
+      commentDrafts.set(draftKey, inputEl.value);
     });
+    renderRating(container.querySelector('.rating-box'), slug, alive);
 
     formEl.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1220,6 +1312,7 @@
           { video: slug, user: u.id, text },
           { expand: 'user' }
         );
+        commentDrafts.delete(draftKey);
         inputEl.value = '';
         charCountEl.textContent = '0 / 1000';
         appendComment(created);
@@ -1237,7 +1330,7 @@
         sort: 'created',
         expand: 'user'
       });
-      if (activeCommentSlug !== slug) return;
+      if (!alive()) return;
       listEl.innerHTML = '';
       if (res.items.length === 0) {
         listEl.innerHTML = `<div class="social-empty">Henüz yorum yok. İlk yorumu sen yaz!</div>`;
@@ -1246,17 +1339,18 @@
       }
       updateCount();
     } catch (err) {
-      if (activeCommentSlug !== slug) return;
+      if (!alive()) return;
       listEl.innerHTML = '';
       setStatusMsg(msgEl, formatError(err, 'Yorumlar yüklenemedi.'), 'error');
     }
+    if (!alive()) return;
 
     // Realtime abonelik
     try {
       const unsub = await pb.collection('comments').subscribe(
         '*',
         e => {
-          if (activeCommentSlug !== slug) return;
+          if (!alive()) return;
           if (e.action === 'create' && e.record && e.record.video === slug) {
             appendComment(e.record);
           } else if (e.action === 'delete' && e.record) {
@@ -1269,7 +1363,7 @@
           expand: 'user'
         }
       );
-      if (activeCommentSlug === slug) {
+      if (alive()) {
         unsubComments = unsub;
       } else {
         safeUnsub(unsub);
@@ -1286,7 +1380,7 @@
   }
 
   function chatSnippet(m) {
-    return String(m.text || (m.image ? '📷 Fotoğraf' : m.video || m.videoGone ? '🎬 Video' : '')).replace(/\s+/g, ' ').slice(0, 120);
+    return String(m.text || (m.sticker ? '🏷️ Sticker' : m.image ? '📷 Fotoğraf' : m.video || m.videoGone ? '🎬 Video' : 'Sticker silindi')).replace(/\s+/g, ' ').slice(0, 120);
   }
 
   // Uzun ad önce denenir ("Ali Veli", "Ali"den önce)
@@ -1323,6 +1417,13 @@
   }
 
   const VIDEO_GONE = '<div class="chat-video-gone">Video silindi</div>';
+  const STICKER_GONE = '<div class="chat-video-gone">Sticker silindi</div>';
+  const stickerImg = s => `<img src="${escapeHTML(pb.files.getURL(s, s.file))}" alt="Sticker" width="140" height="140" loading="lazy" />`;
+
+  function stickerHTML(m) {
+    if (m.sticker) return m.expand?.sticker ? `<div class="chat-sticker">${stickerImg(m.expand.sticker)}</div>` : '<div>🏷️ Sticker</div>';
+    return m.text || m.image || m.video || m.videoGone ? '' : STICKER_GONE;
+  }
 
   // SDK'nın fetch'i yükleme ilerlemesi vermiyor: video için XHR
   function progressFetch(onProgress) {
@@ -1352,11 +1453,12 @@
           ${m.text ? `<button type="button" class="chat-act" data-copy title="Kopyala" aria-label="Kopyala">⧉</button>` : ''}
           ${canDelete ? `<button type="button" class="chat-act chat-del-btn" data-del-msg="${escapeHTML(m.id)}" title="Mesajı sil">Sil</button>` : ''}
         </div>
-        <div class="chat-bubble">
+        <div class="chat-bubble${m.sticker && !m.text ? ' sticker' : ''}">
           ${!isMine ? `<button type="button" class="chat-author author-btn" data-profile="${escapeHTML(m.user)}">${avatarHTML(m.expand?.user, 'avatar-sm')}<span>${escapeHTML(chatAuthor(m))}</span></button>` : ''}
           ${orig ? `<button type="button" class="chat-quote" data-quote="${escapeHTML(orig.id)}"><strong>${escapeHTML(chatAuthor(orig))}</strong><span>${escapeHTML(chatSnippet(orig))}</span></button>` : ''}
           ${m.image ? `<button type="button" class="chat-photo" data-photo aria-label="Fotoğrafı büyüt"><img src="${escapeHTML(pb.files.getURL(m, m.image, { thumb: '480x0' }))}" alt="Fotoğraf" /></button>` : ''}
           ${m.video ? `<video class="chat-video" src="${escapeHTML(pb.files.getURL(m, m.video))}" controls playsinline preload="none" aria-label="Video"></video>` : m.videoGone ? VIDEO_GONE : ''}
+          ${stickerHTML(m)}
           ${m.text ? `<div class="chat-text">${mentionHTML(m.text, members.filter(x => mentions.includes(x.id)))}</div>` : ''}
           <div class="chat-meta">
             <span class="chat-time">${escapeHTML(formatChatTime(m.created))}</span>
@@ -1428,9 +1530,19 @@
           <span id="chat-photo-status" class="chat-photo-status" aria-live="polite"></span>
           <button type="button" id="chat-photo-cancel" class="chat-reply-cancel" aria-label="Fotoğrafı kaldır">✕</button>
         </div>
+        <div id="chat-stickers" class="chat-stickers hidden" role="group" aria-label="Sticker'lar">
+          <div class="chat-stickers-head">
+            <button type="button" class="btn btn-secondary btn-sm" data-sticker-add>+ Ekle</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sticker-edit aria-pressed="false">Düzenle</button>
+            <button type="button" class="chat-reply-cancel" data-sticker-close aria-label="Sticker panelini kapat">✕</button>
+          </div>
+          <div class="chat-sticker-grid"></div>
+          <input type="file" accept="image/*" class="hidden" />
+        </div>
         <form id="chat-form" class="chat-input-bar">
           <button type="button" id="chat-attach" class="chat-attach hidden" aria-label="Fotoğraf ekle" title="Fotoğraf ekle">📷</button>
           <input type="file" id="chat-file" accept="image/*" class="hidden" />
+          <button type="button" id="chat-sticker-btn" class="chat-attach hidden" aria-label="Sticker" title="Sticker" aria-expanded="false" aria-controls="chat-stickers">🏷️</button>
           <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Mesaj yaz..." aria-controls="chat-mentions" aria-autocomplete="list"></textarea>
           <button type="submit" class="btn btn-primary btn-sm chat-send-btn" id="chat-send-btn">Gönder</button>
         </form>
@@ -1460,6 +1572,7 @@
     const pendingReactions = new Set();
     let replyTarget = null;
     let extras = false;
+    let stickersOk = false;
     const mentionEl = document.getElementById('chat-mentions');
     let members = [];
     let matches = [];
@@ -1530,7 +1643,8 @@
       }
     };
 
-    const messageExpand = () => (extras ? 'user,replyTo.user,reactions_via_message.user' : 'user');
+    const withSticker = expand => (stickersOk ? `${expand},sticker` : expand);
+    const messageExpand = () => withSticker(extras ? 'user,replyTo.user,reactions_via_message.user' : 'user');
     // Klavye açılınca liste kısalır: en alttaysak son mesaj görünür kalsın
     new ResizeObserver(() => { if (atBottom) scrollToBottom(); }).observe(listEl);
 
@@ -1940,6 +2054,154 @@
       submitChat();
     });
 
+    const stickerPanel = document.getElementById('chat-stickers');
+    const stickerGrid = stickerPanel.querySelector('.chat-sticker-grid');
+    const stickerFile = stickerPanel.querySelector('input');
+    const stickerBtn = document.getElementById('chat-sticker-btn');
+    const stickerEdit = stickerPanel.querySelector('[data-sticker-edit]');
+    const stickerAdd = stickerPanel.querySelector('[data-sticker-add]');
+    let stickers = [];
+    let stickerBusy = false;
+
+    const canRemove = s => s.user === currentUser()?.id || isAdmin();
+
+    const renderStickers = () => {
+      const editing = stickerEdit.getAttribute('aria-pressed') === 'true';
+      stickerGrid.innerHTML = stickers.length
+        ? stickers.map(s => `<button type="button" class="chat-sticker-item" data-sticker="${escapeHTML(s.id)}" aria-label="${editing ? 'Sticker sil' : 'Sticker gönder'}" ${editing && !canRemove(s) ? 'disabled' : ''}>${stickerImg(s)}${editing && canRemove(s) ? '<span aria-hidden="true">✕</span>' : ''}</button>`).join('')
+        : '<div class="social-empty">Henüz sticker yok. + Ekle ile ilkini sen ekle.</div>';
+    };
+
+    const closeStickers = () => {
+      stickerPanel.classList.add('hidden');
+      stickerBtn.setAttribute('aria-expanded', 'false');
+      stickerEdit.setAttribute('aria-pressed', 'false');
+    };
+
+    const openStickers = async () => {
+      closeMentions();
+      stickerPanel.classList.remove('hidden');
+      stickerBtn.setAttribute('aria-expanded', 'true');
+      stickerGrid.innerHTML = '<div class="social-loading">Yükleniyor...</div>';
+      try {
+        stickers = await pb.collection('stickers').getFullList({ sort: '-created', requestKey: null });
+        if (alive()) renderStickers();
+      } catch (err) {
+        stickerGrid.innerHTML = '';
+        setStatusMsg(msgBar, formatError(err, "Sticker'lar yüklenemedi."), 'error');
+      }
+    };
+
+    // Sticker silinince sunucu mesajdaki alanı boşaltır
+    const stickerGone = m => {
+      m.sticker = '';
+      if (m.expand) delete m.expand.sticker;
+      const bubble = rowOf(m.id)?.querySelector('.chat-bubble');
+      const el = bubble?.querySelector('.chat-sticker');
+      if (el) {
+        el.outerHTML = stickerHTML(m);
+        bubble.classList.remove('sticker');
+      }
+      listEl.querySelectorAll(`[data-quote="${CSS.escape(m.id)}"] span`).forEach(q => { q.textContent = chatSnippet(m); });
+      if (replyTarget === m.id) setReply(m.id);
+    };
+
+    const sendSticker = async id => {
+      const u = currentUser();
+      if (!u || stickerBusy) return;
+      stickerBusy = true;
+      closeStickers();
+      setStatusMsg(msgBar, '');
+      const target = replyTarget;
+      try {
+        const created = await pb.collection('messages').create(
+          { user: u.id, sticker: id, ...(target && { replyTo: target }) },
+          { expand: 'user,replyTo.user,sticker' }
+        );
+        if (!alive()) return;
+        if (replyTarget === target) setReply(null);
+        appendMessage(created, true);
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Sticker gönderilemedi.'), 'error');
+      } finally {
+        stickerBusy = false;
+      }
+    };
+
+    const removeSticker = async id => {
+      if (!await socialConfirm("Sticker'ı Sil", "Bu sticker ortak listeden ve gönderildiği mesajlardan kalkacak. Silinsin mi?", 'Sil')) return;
+      try {
+        await pb.collection('stickers').delete(id);
+        stickers = stickers.filter(s => s.id !== id);
+        renderStickers();
+        chatMessagesCache.filter(m => m.sticker === id).forEach(stickerGone);
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Sticker silinemedi.'), 'error');
+      }
+    };
+
+    stickerBtn.addEventListener('click', () => (stickerPanel.classList.contains('hidden') ? openStickers() : closeStickers()));
+    inputEl.addEventListener('focus', closeStickers); // klavye ile panel birlikte sığmaz
+    stickerPanel.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      closeStickers();
+      stickerBtn.focus();
+    });
+    stickerPanel.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.hasAttribute('data-sticker-close')) {
+        closeStickers();
+        stickerBtn.focus();
+      } else if (btn === stickerAdd) {
+        stickerFile.click();
+      } else if (btn === stickerEdit) {
+        btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
+        renderStickers();
+      } else if (btn.dataset.sticker) {
+        if (stickerEdit.getAttribute('aria-pressed') === 'true') removeSticker(btn.dataset.sticker);
+        else sendSticker(btn.dataset.sticker);
+      }
+    });
+
+    stickerFile.addEventListener('change', async () => {
+      const file = stickerFile.files[0];
+      stickerFile.value = '';
+      const u = currentUser();
+      if (!file || !u) return;
+      setStatusMsg(msgBar, '');
+      stickerAdd.disabled = true;
+      stickerAdd.textContent = 'Ekleniyor...';
+      try {
+        // GIF ve WebP hareketli olabilir: tuvalden geçirilirse tek kare kalır
+        const asIs = file.type === 'image/gif' || file.type === 'image/webp';
+        let out = file;
+        if (!asIs) {
+          try {
+            out = await resizeImage(file, 512, 'image/png');
+          } catch (err) {
+            setStatusMsg(msgBar, 'Bu resim açılamadı. PNG, JPEG, WebP veya GIF seç.', 'error');
+            return;
+          }
+        }
+        if (out.size > STICKER_MAX) {
+          setStatusMsg(msgBar, `Sticker en fazla 1 MB olabilir (${asIs ? 'seçtiğin dosya' : 'küçültülmüş hali'} ${(Math.ceil(out.size / 104857.6) / 10).toFixed(1).replace('.', ',')} MB). Daha küçük bir resim seç.`, 'error');
+          return;
+        }
+        const fd = new FormData();
+        fd.append('user', u.id);
+        fd.append('file', out, `sticker.${out.type.split('/')[1]}`);
+        const created = await pb.collection('stickers').create(fd);
+        stickers.unshift(created);
+        renderStickers();
+      } catch (err) {
+        setStatusMsg(msgBar, formatError(err, 'Sticker eklenemedi.'), 'error');
+      } finally {
+        stickerAdd.disabled = false;
+        stickerAdd.textContent = '+ Ekle';
+      }
+    });
+
     const closeMentions = () => {
       matches = [];
       mentionEl.classList.add('hidden');
@@ -2031,6 +2293,16 @@
     if (!alive()) return;
     root.querySelector('.chat-shell').classList.toggle('no-extras', !extras);
 
+    // Mesajlardan önce bilinmeli: expand'e sticker eklenecek mi
+    try {
+      await pb.collection('stickers').getList(1, 1, { fields: 'id', requestKey: null });
+      stickersOk = true;
+    } catch (err) {
+      console.warn("Sticker'lar kullanılamıyor:", err);
+    }
+    if (!alive()) return;
+    stickerBtn.classList.toggle('hidden', !stickersOk);
+
     // messages.image aynı migration'da eklendi: polls yoksa fotoğraf alanı da yoktur
     pb.collection('polls').getList(1, 1, { fields: 'id', requestKey: null })
       .then(() => { if (alive()) attachBtn.classList.remove('hidden'); })
@@ -2091,14 +2363,16 @@
             appendMessage(e.record, false);
           } else if (e.action === 'delete' && e.record) {
             removeMessage(e.record.id);
-          } else if (e.action === 'update' && e.record?.videoGone) {
+          } else if (e.action === 'update' && e.record) {
             const m = chatMessagesCache.find(x => x.id === e.record.id);
+            if (m?.sticker && !e.record.sticker) stickerGone(m);
+            if (!e.record.videoGone) return;
             if (m) Object.assign(m, { video: '', videoGone: true });
             const video = rowOf(e.record.id)?.querySelector('.chat-video');
             if (video) video.outerHTML = VIDEO_GONE;
           }
         },
-        { expand: extras ? 'user,replyTo.user' : 'user' }
+        { expand: withSticker(extras ? 'user,replyTo.user' : 'user') }
       );
       if (!alive()) {
         safeUnsub(unsub);
@@ -3479,6 +3753,7 @@
   window.youtubeId = youtubeId;
   window.loadVideosFromServer = loadVideosFromServer;
   window.loadContentFromServer = loadContentFromServer;
+  window.assignGameIds = assignGameIds;
   window.renderVideoComments = renderVideoComments;
   window.renderVideoMarks = renderVideoMarks;
   window.renderEventRsvps = renderEventRsvps;
