@@ -24,6 +24,9 @@
   let chatMessagesCache = [];
   let chatGen = 0; // sayfadan çıkınca artar; bekleyen istek/abonelikler eskidiğini buradan anlar
   const CHAT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  // messages.video alanıyla aynı (sunucu/pb_migrations/1766301000)
+  const VIDEO_TYPES = ['video/mp4', 'video/webm'];
+  const VIDEO_MAX = 50 * 1024 * 1024;
 
   // Admin durumu
   let adminActiveTab = 'pending';
@@ -284,17 +287,18 @@
 
   /* ==================== GİRİŞ / KAYIT MODALI ==================== */
 
-  function openAuthModal(initialTab) {
+  function openAuthModal(initialTab, resetToken) {
     const { overlay, modal } = ensureSocialModalDOM();
-    let tab = initialTab === 'register' ? 'register' : 'login';
+    let tab = ['register', 'reset'].includes(initialTab) ? initialTab : 'login';
 
     function render() {
       modal.innerHTML = `
         <button class="popup-close" id="auth-modal-close" aria-label="Kapat">✕</button>
+        ${tab === 'forgot' || tab === 'reset' ? `<h3 class="popup-title">${tab === 'forgot' ? 'Şifremi unuttum' : 'Yeni şifre belirle'}</h3>` : `
         <div class="auth-tabs" role="tablist">
           <button class="auth-tab-btn ${tab === 'login' ? 'active' : ''}" data-auth-tab="login">Giriş Yap</button>
           <button class="auth-tab-btn ${tab === 'register' ? 'active' : ''}" data-auth-tab="register">Kayıt Ol</button>
-        </div>
+        </div>`}
         <div id="auth-msg" class="social-msg hidden"></div>
         ${tab === 'login' ? `
           <form id="auth-login-form" class="social-form" novalidate>
@@ -307,6 +311,28 @@
               <input type="password" name="password" required autocomplete="current-password" placeholder="••••••••" />
             </label>
             <button type="submit" class="btn btn-primary social-submit-btn">Giriş Yap</button>
+            <button type="button" class="auth-link" data-auth-tab="forgot">Şifremi unuttum</button>
+          </form>
+        ` : tab === 'forgot' ? `
+          <form id="auth-forgot-form" class="social-form" novalidate>
+            <label class="social-field">
+              <span>E-posta</span>
+              <input type="email" name="email" required autocomplete="email" placeholder="ornek@posta.com" />
+            </label>
+            <button type="submit" class="btn btn-primary social-submit-btn">Sıfırlama bağlantısı gönder</button>
+            <button type="button" class="auth-link" data-auth-tab="login">Girişe dön</button>
+          </form>
+        ` : tab === 'reset' ? `
+          <form id="auth-reset-form" class="social-form" novalidate>
+            <label class="social-field">
+              <span>Yeni şifre (en az 8 karakter)</span>
+              <input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="En az 8 karakter" />
+            </label>
+            <label class="social-field">
+              <span>Yeni şifre tekrar</span>
+              <input type="password" name="passwordConfirm" required minlength="8" autocomplete="new-password" placeholder="Şifreyi tekrar gir" />
+            </label>
+            <button type="submit" class="btn btn-primary social-submit-btn">Şifreyi değiştir</button>
           </form>
         ` : `
           <form id="auth-register-form" class="social-form" novalidate>
@@ -332,7 +358,8 @@
       `;
 
       document.getElementById('auth-modal-close')?.addEventListener('click', closeSocialModal);
-      overlay.onclick = closeSocialModal;
+      // Yeni şifre ekranı yanlışlıkla dışarı dokununca kapanmasın (bağlantı tekrar istenmesin)
+      overlay.onclick = tab === 'reset' ? null : closeSocialModal;
 
       modal.querySelectorAll('[data-auth-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -371,6 +398,68 @@
             );
             btn.disabled = false;
             btn.textContent = 'Giriş Yap';
+          }
+        });
+      }
+
+      const forgotForm = document.getElementById('auth-forgot-form');
+      if (forgotForm) {
+        forgotForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          setStatusMsg(msgEl, '');
+          const email = String(new FormData(forgotForm).get('email') || '').trim();
+          if (!email.includes('@')) {
+            setStatusMsg(msgEl, 'Geçerli bir e-posta adresi gir.', 'error');
+            return;
+          }
+          const btn = forgotForm.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          try {
+            await pb.collection('users').requestPasswordReset(email);
+            // Hesap var mı yok mu belli etmeyen tek yanıt (PocketBase ikisinde de 204 döner)
+            setStatusMsg(msgEl, 'Bu e-postayla bir hesap varsa sıfırlama bağlantısı gönderildi. Birkaç dakikada gelmezse (spam klasörüne de bak) admine yaz, yardımcı olur.', 'success');
+          } catch (err) {
+            setStatusMsg(msgEl, err.status === 0 ? 'Sunucuya bağlanılamadı. İnternetini kontrol et.'
+              : err.status === 400 ? 'Geçerli bir e-posta adresi gir.'
+              : err.status === 429 ? 'Çok sık denedin, biraz sonra tekrar dene.'
+              : 'Sunucu hatası. Daha sonra tekrar dene.', 'error');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      }
+
+      const resetForm = document.getElementById('auth-reset-form');
+      if (resetForm) {
+        resetForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          setStatusMsg(msgEl, '');
+          const fd = new FormData(resetForm);
+          const password = String(fd.get('password') || '');
+          const passwordConfirm = String(fd.get('passwordConfirm') || '');
+          if (password.length < 8 || password !== passwordConfirm) {
+            setStatusMsg(msgEl, password.length < 8 ? 'Şifre en az 8 karakter olmalı.' : 'Şifreler birbiriyle eşleşmiyor.', 'error');
+            return;
+          }
+          const btn = resetForm.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          try {
+            await pb.collection('users').confirmPasswordReset(resetToken, password, passwordConfirm);
+            pb.authStore.clear(); // şifre değişince eski oturum jetonu geçersiz
+            tab = 'login';
+            render();
+            setStatusMsg(document.getElementById('auth-msg'), 'Şifren değişti. Yeni şifrenle giriş yap.', 'success');
+          } catch (err) {
+            if (err.response?.data?.token) {
+              tab = 'forgot';
+              render();
+              setStatusMsg(document.getElementById('auth-msg'), 'Bağlantı geçersiz ya da süresi dolmuş. Aşağıdan yeni bir bağlantı iste.', 'error');
+              return;
+            }
+            setStatusMsg(msgEl, err.status === 0 ? 'Sunucuya bağlanılamadı. İnternetini kontrol et.'
+              : err.response?.data?.password ? 'Bu şifre kabul edilmedi. Daha farklı, en az 8 karakterlik bir şifre dene.'
+              : 'Şifre değiştirilemedi. Daha sonra tekrar dene.', 'error');
+            btn.disabled = false;
           }
         });
       }
@@ -429,6 +518,14 @@
     overlay.classList.add('visible');
     modal.classList.add('visible');
     render();
+  }
+
+  // Sıfırlama mailindeki bağlantı: /#sifre-sifirla=<token>. Jeton adres çubuğunda ve geçmişte bırakılmaz.
+  function openResetFromHash() {
+    const m = location.hash.match(/^#sifre-sifirla=(.*)$/);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    openAuthModal('reset', m[1]);
   }
 
   /* ==================== PROFİL & AVATAR ==================== */
@@ -955,6 +1052,7 @@
 
   function leaveSocialPages(nextPageId) {
     if (nextPageId !== 'page-chat') {
+      document.querySelectorAll('.chat-video').forEach(v => v.pause());
       safeUnsub(unsubChat);
       unsubChat = null;
       safeUnsub(unsubReactions);
@@ -1159,7 +1257,7 @@
   }
 
   function chatSnippet(m) {
-    return String(m.text || (m.image ? '📷 Fotoğraf' : '')).replace(/\s+/g, ' ').slice(0, 120);
+    return String(m.text || (m.image ? '📷 Fotoğraf' : m.video || m.videoGone ? '🎬 Video' : '')).replace(/\s+/g, ' ').slice(0, 120);
   }
 
   // Uzun ad önce denenir ("Ali Veli", "Ali"den önce)
@@ -1195,6 +1293,21 @@
     });
   }
 
+  const VIDEO_GONE = '<div class="chat-video-gone">Video silindi</div>';
+
+  // SDK'nın fetch'i yükleme ilerlemesi vermiyor: video için XHR
+  function progressFetch(onProgress) {
+    return (url, opts) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(opts.method, url);
+      Object.entries(opts.headers || {}).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+      xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.floor(e.loaded / e.total * 100)); };
+      xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status }));
+      xhr.onerror = xhr.onabort = () => reject(new TypeError('Yükleme yarıda kaldı'));
+      xhr.send(opts.body);
+    });
+  }
+
   function chatBubbleHTML(m, members) {
     const u = currentUser();
     const isMine = Boolean(u && m.user === u.id);
@@ -1214,6 +1327,7 @@
           ${!isMine ? `<button type="button" class="chat-author author-btn" data-profile="${escapeHTML(m.user)}">${avatarHTML(m.expand?.user, 'avatar-sm')}<span>${escapeHTML(chatAuthor(m))}</span></button>` : ''}
           ${orig ? `<button type="button" class="chat-quote" data-quote="${escapeHTML(orig.id)}"><strong>${escapeHTML(chatAuthor(orig))}</strong><span>${escapeHTML(chatSnippet(orig))}</span></button>` : ''}
           ${m.image ? `<button type="button" class="chat-photo" data-photo aria-label="Fotoğrafı büyüt"><img src="${escapeHTML(pb.files.getURL(m, m.image, { thumb: '480x0' }))}" alt="Fotoğraf" /></button>` : ''}
+          ${m.video ? `<video class="chat-video" src="${escapeHTML(pb.files.getURL(m, m.video))}" controls playsinline preload="none" aria-label="Video"></video>` : m.videoGone ? VIDEO_GONE : ''}
           ${m.text ? `<div class="chat-text">${mentionHTML(m.text, members.filter(x => mentions.includes(x.id)))}</div>` : ''}
           <div class="chat-meta">
             <span class="chat-time">${escapeHTML(formatChatTime(m.created))}</span>
@@ -1307,7 +1421,8 @@
     const photoPreview = document.getElementById('chat-photo-preview');
     const photoStatus = document.getElementById('chat-photo-status');
     const photoCancel = document.getElementById('chat-photo-cancel');
-    let pendingPhoto = null;
+    let pendingFile = null; // fotoğraf ya da video
+    let videoOk = false;
     let preparing = false;
     let longPressed = false;
 
@@ -1641,7 +1756,8 @@
     const clearPhoto = () => {
       if (photoPreview.src) URL.revokeObjectURL(photoPreview.src);
       photoPreview.removeAttribute('src');
-      pendingPhoto = null;
+      pendingFile = null;
+      photoPreview.classList.remove('hidden');
       photoBar.classList.add('hidden');
     };
 
@@ -1652,6 +1768,22 @@
       fileEl.value = '';
       if (!file) return;
       setStatusMsg(msgBar, '');
+      if (file.type.startsWith('video/')) {
+        const problem = !videoOk ? 'Sunucu henüz video desteklemiyor.'
+          : !VIDEO_TYPES.includes(file.type) ? 'Bu video türü gönderilemiyor. MP4 veya WebM bir video seç.'
+          : file.size > VIDEO_MAX ? `Video en fazla 50 MB olabilir (seçtiğin ${(Math.ceil(file.size / 104857.6) / 10).toFixed(1)} MB). Daha kısa bir video seç.`
+          : '';
+        if (problem) {
+          setStatusMsg(msgBar, problem, 'error');
+          return;
+        }
+        clearPhoto();
+        pendingFile = file;
+        photoPreview.classList.add('hidden');
+        photoStatus.textContent = `🎬 Video hazır (${(file.size / 1048576).toFixed(1)} MB), istersen açıklama yaz`;
+        photoBar.classList.remove('hidden');
+        return;
+      }
       preparing = true;
       attachBtn.disabled = photoCancel.disabled = sendBtn.disabled = true;
       clearPhoto();
@@ -1660,7 +1792,7 @@
       try {
         const small = await resizeImage(file, 1600);
         if (!alive()) return;
-        pendingPhoto = small;
+        pendingFile = small;
         photoPreview.src = URL.createObjectURL(small);
         photoStatus.textContent = 'Fotoğraf hazır, istersen açıklama yaz';
       } catch (err) {
@@ -1675,8 +1807,10 @@
     const submitChat = async () => {
       setStatusMsg(msgBar, '');
       const text = inputEl.value.trim();
-      const photo = pendingPhoto;
-      if ((!text && !photo) || sendBtn.disabled || preparing) return;
+      const file = pendingFile;
+      const isVideo = Boolean(file && file.type.startsWith('video/'));
+      const label = isVideo ? 'Video' : 'Fotoğraf';
+      if ((!text && !file) || sendBtn.disabled || preparing) return;
       if (text.length > 1000) {
         setStatusMsg(msgBar, 'Mesaj en fazla 1000 karakter olabilir.', 'error');
         return;
@@ -1688,23 +1822,26 @@
       closeMentions();
       const target = replyTarget;
       const mentions = mentionedIds(text, members);
-      if (photo) {
+      if (file) {
         sendBtn.textContent = 'Gönderiliyor...';
-        photoStatus.textContent = 'Fotoğraf gönderiliyor...';
+        photoStatus.textContent = `${label} gönderiliyor...`;
         attachBtn.disabled = photoCancel.disabled = true;
       }
       try {
         const created = await pb.collection('messages').create(
-          { user: u.id, text, ...(target && { replyTo: target }), ...(mentions.length && { mentions }), ...(photo && { image: photo }) },
-          { expand: 'user,replyTo.user' }
+          { user: u.id, text, ...(target && { replyTo: target }), ...(mentions.length && { mentions }), ...(file && { [isVideo ? 'video' : 'image']: file }) },
+          { expand: 'user,replyTo.user', ...(isVideo && { fetch: progressFetch(p => { photoStatus.textContent = `Video yükleniyor... %${p}`; }) }) }
         );
         if (replyTarget === target) setReply(null);
-        inputEl.value = '';
-        inputEl.style.height = 'auto';
-        if (photo) clearPhoto();
+        // Uzun yükleme sırasında yazılmaya başlanan sonraki mesaj silinmesin
+        if (inputEl.value.trim() === text) {
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+        }
+        if (file) clearPhoto();
         appendMessage(created, true);
       } catch (err) {
-        if (photo) photoStatus.textContent = 'Gönderilemedi, tekrar dene';
+        if (file) photoStatus.textContent = 'Gönderilemedi, tekrar dene';
         setStatusMsg(msgBar, formatError(err, 'Mesaj gönderilemedi.'), 'error');
       } finally {
         sendBtn.disabled = false;
@@ -1814,6 +1951,16 @@
     pb.collection('polls').getList(1, 1, { fields: 'id', requestKey: null })
       .then(() => { if (alive()) attachBtn.classList.remove('hidden'); })
       .catch(() => {});
+    // video alanı olmayan sunucu bu filtreye hata döner: seçici yalnız fotoğraf kalır
+    pb.collection('messages').getList(1, 1, { filter: 'video != ""', fields: 'id', skipTotal: true, requestKey: null })
+      .then(() => {
+        if (!alive()) return;
+        videoOk = true;
+        fileEl.accept = ['image/*', ...VIDEO_TYPES].join(',');
+        attachBtn.title = 'Fotoğraf veya video ekle';
+        attachBtn.setAttribute('aria-label', attachBtn.title);
+      })
+      .catch(() => {});
 
     try {
       const list = await pb.collection('users').getFullList({ filter: 'approved = true', sort: 'name', requestKey: null });
@@ -1860,6 +2007,11 @@
             appendMessage(e.record, false);
           } else if (e.action === 'delete' && e.record) {
             removeMessage(e.record.id);
+          } else if (e.action === 'update' && e.record?.videoGone) {
+            const m = chatMessagesCache.find(x => x.id === e.record.id);
+            if (m) Object.assign(m, { video: '', videoGone: true });
+            const video = rowOf(e.record.id)?.querySelector('.chat-video');
+            if (video) video.outerHTML = VIDEO_GONE;
           }
         },
         { expand: extras ? 'user,replyTo.user' : 'user' }
@@ -2008,12 +2160,26 @@
   let pollGen = 0;
   let pollUnsubs = [];
   let pollTimer = null;
+  let pollTick = null;
 
   function stopPolls() {
     pollGen++;
     clearTimeout(pollTimer);
+    clearTimeout(pollTick);
     pollUnsubs.forEach(safeUnsub);
     pollUnsubs = [];
+  }
+
+  // Süreli ankette bitişe kalan ms; süresizse (ya da sunucuda alan yoksa) Infinity
+  function pollLeft(p) {
+    return p.ends ? Date.parse(p.ends.replace(' ', 'T')) - Date.now() : Infinity;
+  }
+
+  function pollLeftText(ms) {
+    const min = Math.ceil(ms / 60000);
+    if (min >= 1440) return `${Math.floor(min / 1440)} gün ${Math.floor(min % 1440 / 60)} sa kaldı`;
+    if (min >= 60) return `${Math.floor(min / 60)} sa ${min % 60} dk kaldı`;
+    return `${min} dk kaldı`;
   }
 
   function pollHTML(p, openNames) {
@@ -2023,14 +2189,17 @@
     const mine = votes.find(v => v.user === me);
     const names = i => votes.filter(v => v.choice === i).map(v => v.expand?.user?.name || 'Üye');
     const canManage = p.user === me || isAdmin();
+    const left = pollLeft(p);
+    const done = p.closed || left <= 0;
+    const state = p.closed ? ' · Kapandı' : left <= 0 ? ' · Süre doldu' : left < Infinity ? ` · ${pollLeftText(left)}` : '';
     return `
       <article class="ann-card poll-card" data-poll="${escapeHTML(p.id)}">
         <h3 class="ann-title">${escapeHTML(p.question)}</h3>
-        <span class="ann-date">${escapeHTML(p.expand?.user?.name || 'Üye')} · ${votes.length} oy${p.closed ? ' · Kapandı' : ''}</span>
+        <span class="ann-date">${escapeHTML(p.expand?.user?.name || 'Üye')} · ${votes.length} oy${state}</span>
         ${options.map((o, i) => {
           const n = names(i).length;
           const share = votes.length ? n / votes.length : 0;
-          return `<button type="button" class="poll-option ${mine?.choice === i ? 'mine' : ''}" data-choice="${i}" data-key="${escapeHTML(p.id)}-${i}" aria-pressed="${mine?.choice === i}" ${p.closed ? 'disabled' : ''}>
+          return `<button type="button" class="poll-option ${mine?.choice === i ? 'mine' : ''}" data-choice="${i}" data-key="${escapeHTML(p.id)}-${i}" aria-pressed="${mine?.choice === i}" ${done ? 'disabled' : ''}>
             <span class="poll-bar" style="transform:scaleX(${share})"></span>
             <span class="poll-label">${escapeHTML(o)}</span>
             <span class="poll-count">${n} · %${Math.round(share * 100)}</span>
@@ -2038,7 +2207,7 @@
         }).join('')}
         ${votes.length ? `<details class="poll-voters" ${openNames.has(p.id) ? 'open' : ''}><summary>Oy verenler</summary>${options.map((o, i) => (names(i).length ? `<div><strong>${escapeHTML(o)}:</strong> ${escapeHTML(names(i).join(', '))}</div>` : '')).join('')}</details>` : ''}
         ${canManage ? `<div class="poll-manage">
-          ${p.closed ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-close-poll>Anketi kapat</button>'}
+          ${done ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-close-poll>Anketi kapat</button>'}
           <button type="button" class="btn btn-danger btn-sm" data-delete-poll>Sil</button>
         </div>` : ''}
       </article>
@@ -2079,6 +2248,13 @@
         <label class="social-field"><span>Soru</span><input type="text" name="question" maxlength="200" /></label>
         <div class="poll-inputs" data-options></div>
         <button type="button" class="btn btn-secondary btn-sm" data-add>+ Seçenek ekle</button>
+        <label class="social-field"><span>Süre</span><select name="duration">
+          <option value="">Süresiz</option>
+          <option value="1">1 saat</option>
+          <option value="24">1 gün</option>
+          <option value="72">3 gün</option>
+          <option value="168">1 hafta</option>
+        </select></label>
         <button type="submit" class="btn btn-primary btn-sm">Anketi aç</button>
       </form>
       <div class="ann-list" data-list></div>
@@ -2095,6 +2271,10 @@
       const focused = listEl.contains(document.activeElement) ? document.activeElement.dataset.key : null;
       listEl.innerHTML = polls.length ? polls.map(p => pollHTML(p, openNames)).join('') : '<div class="social-empty">Henüz anket yok.</div>';
       if (focused) listEl.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      // Kalan süre ve "Süre doldu" sayfa yenilenmeden güncellensin
+      clearTimeout(pollTick);
+      const next = Math.min(...polls.filter(p => !p.closed && pollLeft(p) > 0).map(pollLeft));
+      if (next < Infinity) pollTick = setTimeout(() => { if (alive()) render(); }, Math.min(next, 30000) + 100);
     };
 
     // Yalnız listeyi yeniler: yarım kalan form olduğu gibi durur
@@ -2160,7 +2340,11 @@
       const submit = form.querySelector('[type="submit"]');
       submit.disabled = true;
       try {
-        await pb.collection('polls').create({ question, options, user: currentUser().id, closed: false });
+        const hours = Number(form.elements.duration.value);
+        const ends = hours ? new Date(Date.now() + hours * 3600000).toISOString() : '';
+        const created = await pb.collection('polls').create({ question, options, user: currentUser().id, closed: false, ends });
+        // Migration uygulanmamış sunucu alanı sessizce yok sayar
+        if (ends && !created.ends) setStatusMsg(msg, 'Sunucu henüz anket süresini desteklemiyor; anket süresiz açıldı.', 'error');
         resetForm();
         form.classList.add('hidden');
         newBtn.setAttribute('aria-expanded', 'false');
@@ -3090,7 +3274,10 @@
     }
 
     checkAppUpdate();
+    openResetFromHash();
   });
+
+  window.addEventListener('hashchange', openResetFromHash);
 
   /* ==================== UYGULAMA GÜNCELLEME (yalnız Android uygulamasında) ==================== */
   // Sunucudaki /surum.json'daki versionCode, kurulu APK'nınkinden büyükse şerit gösterir.

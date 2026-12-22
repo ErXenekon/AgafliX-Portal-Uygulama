@@ -531,7 +531,7 @@
 .chat-row {
   display: flex;
   flex-direction: column;
-  max-width: 78%;
+  max-width: 85%;
 }
 
 .chat-row.mine {
@@ -1053,8 +1053,13 @@
     max-height: none;
   }
 
+  /* Telefonda kart kenar boşluğuna taşar: balonlara daha çok yer */
+  .chat-shell {
+    margin: 0 -8px;
+  }
+
   .chat-messages {
-    padding: 32px 10px 12px;
+    padding: 32px 6px 12px;
   }
 
   .chat-row {
@@ -1596,6 +1601,10 @@
 .chat-photo-status { flex: 1; min-width: 0; }
 .chat-photo { display: block; width: min(240px, 60vw); height: 200px; max-width: 100%; border-radius: 10px; overflow: hidden; background: var(--bg-surface); }
 .chat-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Sabit oran: preload="none" videoda boyut sonradan değişmez, sohbet zıplamaz */
+.chat-video { display: block; width: min(240px, 60vw); max-width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: #000; }
+.chat-video-gone { font-size: 0.84rem; font-style: italic; opacity: 0.7; }
+.auth-link { align-self: center; min-height: 36px; padding: 0 8px; background: none; border: 0; color: var(--text-muted, inherit); font: inherit; font-size: 0.84rem; text-decoration: underline; cursor: pointer; }
 .social-modal.photo-modal { width: min(900px, calc(100% - 20px)); padding: 52px 10px 10px; }
 .photo-full { display: block; max-width: 100%; max-height: calc(90vh - 80px); margin: 0 auto; }
 
