@@ -1209,6 +1209,7 @@
     const wordEl = membersEl.querySelector('.rating-word');
     const countEl = membersEl.querySelector('.rating-count');
     const distEl = membersEl.querySelector('.rating-bar');
+    const votersEl = membersEl.querySelector('.rating-voters');
     let seq = 0;
     const uid = currentUser().id;
     const mine = () => list.find(r => r.user === uid);
@@ -1250,13 +1251,17 @@
       })).filter(p => p.n);
       distEl.innerHTML = parts.map(p => `<span style="${p.look.style};flex-grow:${p.n}"></span>`).join('');
       distEl.setAttribute('aria-label', `Puan dağılımı: ${parts.map(p => `${p.look.word} ${p.n}`).join(', ') || 'puan yok'}`);
+      // Kimin kaç verdiğini yalnız bu içeriğe puan veren görür
+      votersEl.classList.toggle('hidden', !mine());
+      votersEl.querySelector('ul').innerHTML = mine() ? [...list].sort((a, b) => b.score - a.score).map(r => `
+        <li>${avatarHTML(r.expand?.user, 'avatar-sm')}<span>${escapeHTML(r.expand?.user?.name || 'Üye')}</span><span class="score-badge" style="${scoreLook(r.score).style}">${r.score}</span></li>`).join('') : '';
       onList(list);
       if (!dragging && wanted === null) paintMine(mine()?.score || 0);
     };
     // keep: pencere kapansa da liste güncel kalsın, sıradaki kayıt eski kayda göre yapılmasın
     const load = async keep => {
       const mySeq = ++seq;
-      const res = await pb.collection('ratings').getFullList({ filter: pb.filter('item = {:i}', { i: item }), requestKey: null });
+      const res = await pb.collection('ratings').getFullList({ filter: pb.filter('item = {:i}', { i: item }), expand: 'user', requestKey: null });
       if (mySeq !== seq) return;
       // Pencere kapanmış olsa da karttaki ortalama güncellensin
       if (scoresUid === uid) {
@@ -1356,6 +1361,7 @@
           <span class="score-badge score-lg score-round"></span>
         </div>
         <div class="rating-bar" role="img"></div>
+        <details class="rating-voters hidden"><summary>Kim kaç verdi?</summary><ul></ul></details>
       </div>
       <div class="rating-own hidden">
         <div class="rating-row">

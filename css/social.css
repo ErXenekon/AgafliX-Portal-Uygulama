@@ -1746,6 +1746,10 @@
 .rating-bar { display: flex; gap: 2px; height: 6px; margin-bottom: 4px; background: #34343E; }
 .rating-bar span { flex-basis: 0; background: var(--score-bg); }
 .rating-bar:has(span) { background: none; }
+.rating-voters summary { padding: 12px 0; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); cursor: pointer; }
+.rating-voters ul { list-style: none; margin: 0; padding: 0 0 8px; max-height: 220px; overflow-y: auto; }
+.rating-voters li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 0.88rem; }
+.rating-voters li > span:nth-last-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rating-remove { padding: 4px 0; font-size: 0.78rem; color: var(--text-muted); text-decoration: underline; }
 .rating-remove:disabled { visibility: hidden; }
 /* Parçalar görünür; görünmez range girişi dokunma, sürükleme ve klavyeyi taşır */
