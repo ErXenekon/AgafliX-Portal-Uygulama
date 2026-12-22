@@ -1197,48 +1197,59 @@
     }
   }
 
-  // Puan kutusu: ratings koleksiyonu yoksa (eski sunucu) gizli kalır.
+  // Puan satırları: ratings koleksiyonu yoksa (eski sunucu) gizli kalır.
   // Dönen işlev puanları yeniden yükler; onList her yüklemede listeyi alır.
   function renderRating(box, item, alive, onList) {
     let list = [];
     let busy = false;
     const msgEl = box.querySelector('.social-msg');
-    const bigEl = box.querySelector('.score-lg');
-    const wordEl = box.querySelector('.rating-word');
-    const countEl = box.querySelector('.rating-count');
-    const distEl = box.querySelector('.rating-dist');
+    const membersEl = box.querySelector('.rating-members');
+    const ownEl = box.querySelector('.rating-own');
+    const bigEl = membersEl.querySelector('.score-lg');
+    const wordEl = membersEl.querySelector('.rating-word');
+    const countEl = membersEl.querySelector('.rating-count');
+    const distEl = membersEl.querySelector('.rating-bar');
     let seq = 0;
     const uid = currentUser().id;
     const mine = () => list.find(r => r.user === uid);
     const slider = box.querySelector('.rating-slider');
-    const mineEl = box.querySelector('.rating-mine .score-badge');
-    const mineWord = box.querySelector('.rating-mine-word');
+    const mineEl = ownEl.querySelector('.score-lg');
+    const mineWord = ownEl.querySelector('.rating-word');
+    const removeBtn = ownEl.querySelector('.rating-remove');
+    const segsEl = ownEl.querySelector('.rating-segs');
+    segsEl.innerHTML = Array.from({ length: 10 }, (_, i) => `<span style="${scoreLook(i + 1).style}"></span>`).join('');
     let dragging = false;
     let wanted = null; // kaydedilecek değer, 0 = puanı kaldır
     let saveTimer = null;
+    let cancelled = false; // dokunuş sayfa kaydırmaya döndü
+
+    // Yalnız görünüm: üzerine gelme önizlemesi girişin değerini değiştirmez, yoksa tıklama olayı doğmaz
+    const showMine = score => {
+      mineEl.style.cssText = score ? scoreLook(score).style : '';
+      mineEl.textContent = score || '';
+      mineWord.textContent = score ? scoreLook(score).word : 'Tıkla ya da kaydır';
+      [...segsEl.children].forEach((seg, i) => seg.classList.toggle('on', i < score));
+    };
 
     const paintMine = score => {
-      const look = scoreLook(score || null);
       slider.value = score;
-      slider.style.cssText = `${look.style};--fill:${score / 10}`;
-      slider.setAttribute('aria-valuetext', score ? `${score}, ${look.word}` : 'Puan yok');
-      mineEl.style.cssText = look.style;
-      mineEl.textContent = score || '–';
-      mineWord.textContent = score ? look.word : 'Kaydırarak puan ver';
+      slider.setAttribute('aria-valuetext', score ? `${score}, ${scoreLook(score).word}` : 'Puan yok');
+      removeBtn.disabled = !score;
+      showMine(score);
     };
 
     const paint = () => {
       const look = scoreLook(averageOf(list));
-      bigEl.style.cssText = look.style;
-      bigEl.textContent = look.text;
+      bigEl.style.cssText = list.length ? look.style : '';
+      bigEl.textContent = list.length ? look.text : '';
       wordEl.textContent = look.word;
-      countEl.textContent = list.length ? `Üye puanı · ${list.length} üye` : 'Üye puanı';
-      distEl.parentElement.classList.toggle('hidden', !list.length);
-      distEl.innerHTML = [[10, 10], [9, 9], [8, 8], [7, 7], [6, 6], [5, 5], [1, 4]].map(([min, max]) => {
-        const n = list.filter(r => r.score >= min && r.score <= max).length;
-        const look = scoreLook(max);
-        return `<li style="${look.style}"><span>${look.word} (${min === max ? max : `${min}-${max}`})</span><span class="rating-track" aria-hidden="true"><span style="width:${list.length ? n / list.length * 100 : 0}%"></span></span><span>${n}</span></li>`;
-      }).join('');
+      countEl.textContent = list.length ? `${list.length} üye puanı` : '';
+      const parts = [[10, 10], [9, 9], [8, 8], [7, 7], [6, 6], [5, 5], [1, 4]].map(([min, max]) => ({
+        n: list.filter(r => r.score >= min && r.score <= max).length,
+        look: scoreLook(max)
+      })).filter(p => p.n);
+      distEl.innerHTML = parts.map(p => `<span style="${p.look.style};flex-grow:${p.n}"></span>`).join('');
+      distEl.setAttribute('aria-label', `Puan dağılımı: ${parts.map(p => `${p.look.word} ${p.n}`).join(', ') || 'puan yok'}`);
       onList(list);
       if (!dragging && wanted === null) paintMine(mine()?.score || 0);
     };
@@ -1256,7 +1267,8 @@
       if (!alive()) return;
       list = res;
       paint();
-      box.classList.remove('hidden');
+      membersEl.classList.remove('hidden');
+      ownEl.classList.remove('hidden');
     };
 
     // Sürüklerken yalnız önizleme, bırakınca kayıt. Kayıt sürerken gelen yeni değer sıraya girer.
@@ -1285,15 +1297,41 @@
         busy = false;
       }
     };
+    const commit = score => {
+      dragging = false;
+      wanted = score;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 300); // ok tuşuyla art arda değişimde tek kayıt
+    };
+    const restore = () => {
+      dragging = false;
+      paintMine(wanted ?? (mine()?.score || 0));
+    };
+    slider.addEventListener('pointerdown', () => { cancelled = false; });
+    slider.addEventListener('keydown', () => { cancelled = false; });
+    slider.addEventListener('pointercancel', () => {
+      cancelled = true;
+      restore();
+    });
     slider.addEventListener('input', () => {
+      if (cancelled) return restore();
       dragging = true;
       paintMine(Number(slider.value));
     });
     slider.addEventListener('change', () => {
-      dragging = false;
-      wanted = Number(slider.value);
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(save, 300); // ok tuşuyla art arda değişimde tek kayıt
+      if (cancelled) return restore();
+      commit(Number(slider.value));
+    });
+    slider.addEventListener('pointermove', e => {
+      if (e.pointerType !== 'mouse' || e.buttons) return;
+      const r = segsEl.getBoundingClientRect();
+      showMine(Math.min(10, Math.max(1, Math.ceil((e.clientX - r.left) / r.width * 10))));
+    });
+    slider.addEventListener('pointerleave', () => showMine(Number(slider.value)));
+    removeBtn.addEventListener('click', () => {
+      slider.focus({ preventScroll: true }); // düğme gizlenince odak kaybolmasın
+      paintMine(0);
+      commit(0);
     });
 
     const reload = () => load().catch(err => {
@@ -1303,25 +1341,46 @@
     return reload;
   }
 
-  const ratingBoxHTML = `
-    <div class="rating-box hidden">
-      <div class="rating-summary" aria-live="polite">
-        <span class="score-badge score-lg">–</span>
-        <div><span class="rating-count">Üye puanı</span><strong class="rating-word"></strong></div>
+  // Tek panel: karne (yalnız puanlı senaryo bölümü), üye puanı, benim puanım, yorum formu
+  function ratingBoxHTML(karne) {
+    const look = karne ? scoreLook(Number(karne)) : null;
+    return `
+    <div class="rating-box">
+      ${look ? `<div class="rating-row">
+        <div><span class="rating-label">Karne puanı</span><strong class="rating-word">${look.word}</strong></div>
+        <span class="score-badge score-lg" style="${look.style}">${look.text}</span>
+      </div>` : ''}
+      <div class="rating-members hidden">
+        <div class="rating-row" aria-live="polite">
+          <div><span class="rating-label">Üye puanı</span><strong class="rating-word"></strong><span class="rating-count"></span></div>
+          <span class="score-badge score-lg score-round"></span>
+        </div>
+        <div class="rating-bar" role="img"></div>
       </div>
-      <div class="rating-mine">
-        <span class="score-badge">–</span>
-        <span>Senin puanın: <strong class="rating-mine-word"></strong></span>
+      <div class="rating-own hidden">
+        <div class="rating-row">
+          <div><span class="rating-label">Benim puanım</span><strong class="rating-word"></strong><button type="button" class="rating-remove">Puanı kaldır</button></div>
+          <span class="score-badge score-lg score-round"></span>
+        </div>
+        <div class="rating-input">
+          <div class="rating-segs" aria-hidden="true"></div>
+          <input type="range" class="rating-slider" min="0" max="10" step="1" value="0" aria-label="Senin puanın" />
+        </div>
       </div>
-      <input type="range" class="rating-slider" min="0" max="10" step="1" value="0" aria-label="Senin puanın" />
-      <div class="rating-hint">Kaldırmak için en sola kaydır</div>
       <div class="social-msg hidden"></div>
-      <details class="rating-details"><summary>Puan dağılımı</summary><ul class="rating-dist"></ul></details>
+      <form id="comment-form" class="comment-form">
+        <textarea id="comment-input" maxlength="1000" rows="2" placeholder="Yorumunu yaz..." aria-label="Yorumun"></textarea>
+        <span id="comment-char-count" class="char-count">0 / 1000</span>
+        <div id="comment-form-msg" class="social-msg hidden"></div>
+        <button type="submit" class="btn btn-primary" id="comment-submit-btn">Yorumumu ekle</button>
+        <div class="comment-sent hidden" role="status">Yorumun eklendi. <button type="button">Yorumlar (<span></span>)</button></div>
+      </form>
     </div>`;
+  }
 
   async function renderVideoComments(container, slug) {
     if (!container || !slug) return;
-    // Puan kutusu yorumlardan ayrı, başlığın hemen altındaki yuvada durur
+    // Puan ve yorum yazma aynı panelde (başlığın altındaki yuva); liste container'da kalır
     const ratingSlot = container.closest('#event-popup, #page-writer').querySelector('[data-rating-slot]');
     const gen = ++commentGen;
     const alive = () => gen === commentGen;
@@ -1338,7 +1397,7 @@
     }
 
     const draftKey = `${currentUser().id} ${slug}`;
-    ratingSlot.innerHTML = ratingBoxHTML;
+    ratingSlot.innerHTML = ratingBoxHTML(ratingSlot.dataset.karne);
     container.innerHTML = `
       <div class="video-comments-section">
         <div class="comments-header-row">
@@ -1348,23 +1407,19 @@
         <div id="comments-list" class="comments-list">
           <div class="social-loading">Yorumlar yükleniyor...</div>
         </div>
-        <form id="comment-form" class="comment-form">
-          <textarea id="comment-input" maxlength="1000" rows="2" placeholder="Yorumunu yaz..."></textarea>
-          <div class="comment-form-footer">
-            <span id="comment-char-count" class="char-count">0 / 1000</span>
-            <button type="submit" class="btn btn-primary btn-sm" id="comment-submit-btn">Gönder</button>
-          </div>
-        </form>
       </div>
     `;
 
     const listEl = container.querySelector('#comments-list');
     const countEl = container.querySelector('#comments-count');
     const msgEl = container.querySelector('#comments-msg');
-    const formEl = container.querySelector('#comment-form');
-    const inputEl = container.querySelector('#comment-input');
-    const submitBtn = container.querySelector('#comment-submit-btn');
-    const charCountEl = container.querySelector('#comment-char-count');
+    const formEl = ratingSlot.querySelector('#comment-form');
+    const inputEl = formEl.querySelector('#comment-input');
+    const submitBtn = formEl.querySelector('#comment-submit-btn');
+    const charCountEl = formEl.querySelector('#comment-char-count');
+    const formMsgEl = formEl.querySelector('#comment-form-msg');
+    const sentEl = formEl.querySelector('.comment-sent');
+    sentEl.querySelector('button').addEventListener('click', () => container.scrollIntoView({ behavior: 'smooth' }));
 
     const scores = new Map(); // üye -> bu içeriğe verdiği puan
     const paintCommentScores = () => {
@@ -1380,6 +1435,7 @@
       if (!listEl || !countEl) return;
       const items = listEl.querySelectorAll('.comment-item');
       countEl.textContent = String(items.length);
+      sentEl.querySelector('span').textContent = String(items.length);
       const emptyEl = listEl.querySelector('.social-empty');
       if (items.length === 0 && !emptyEl) {
         listEl.innerHTML = `<div class="social-empty">Henüz yorum yok. İlk yorumu sen yaz!</div>`;
@@ -1424,6 +1480,7 @@
     inputEl.addEventListener('input', () => {
       charCountEl.textContent = `${inputEl.value.length} / 1000`;
       commentDrafts.set(draftKey, inputEl.value);
+      sentEl.classList.add('hidden');
     });
     const reloadRating = renderRating(ratingSlot.querySelector('.rating-box'), slug, alive, list => {
       scores.clear();
@@ -1433,11 +1490,12 @@
 
     formEl.addEventListener('submit', async e => {
       e.preventDefault();
-      setStatusMsg(msgEl, '');
+      setStatusMsg(formMsgEl, '');
+      sentEl.classList.add('hidden');
       const text = inputEl.value.trim();
       if (!text) return;
       if (text.length > 1000) {
-        setStatusMsg(msgEl, 'Yorum en fazla 1000 karakter olabilir.', 'error');
+        setStatusMsg(formMsgEl, 'Yorum en fazla 1000 karakter olabilir.', 'error');
         return;
       }
       const u = currentUser();
@@ -1454,11 +1512,13 @@
         inputEl.value = '';
         charCountEl.textContent = '0 / 1000';
         appendComment(created);
+        listEl.scrollTop = listEl.scrollHeight;
+        sentEl.classList.remove('hidden');
       } catch (err) {
-        setStatusMsg(msgEl, formatError(err, 'Yorum gönderilemedi.'), 'error');
+        setStatusMsg(formMsgEl, formatError(err, 'Yorum gönderilemedi.'), 'error');
       } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Gönder';
+        submitBtn.textContent = 'Yorumumu ekle';
       }
     });
 

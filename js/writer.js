@@ -431,7 +431,7 @@ function renderWriterChapterView(series) {
   }
 
   readerEl.innerHTML = `
-    <div data-rating-slot></div>
+    <div data-rating-slot data-karne="${calcChapterAvg(ch) || ''}"></div>
     <article class="writer-story-card">
       <div class="writer-story-top">
         <div>

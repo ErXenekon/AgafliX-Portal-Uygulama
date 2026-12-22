@@ -1520,8 +1520,20 @@ a {
 }
 
 /* YouTube'un kendi düğmeleri çarpının altında kalmasın */
-.popup-close + .popup-video-embed {
+.popup-top:has(> .popup-video-embed) {
   margin-top: 50px;
+}
+
+#event-popup .popup-title {
+  padding-right: 48px;
+}
+
+/* Geniş ekranda video penceresi: solda video, sağda başlık ve puan paneli */
+@media (min-width: 900px) {
+  #event-popup:has(.popup-top) { width: min(1040px, calc(100% - 32px)); }
+  .popup-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+  .popup-top:has(> .popup-video-embed) { margin-top: 0; }
+  .popup-top > div:last-child { padding-top: 56px; } /* sağ üstteki çarpının altından başlar */
 }
 
 .popup-title {

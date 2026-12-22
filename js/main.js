@@ -420,13 +420,17 @@ function openVideoDetailModal(v) {
 
   popup.innerHTML = `
     <button class="popup-close" id="popup-close-btn" aria-label="Kapat">✕</button>
-    ${mediaHTML}
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span class="upcoming-type-badge type-video">${esc(v.series)}</span>
-      <span class="status-badge ${statusClass}">${statusText}</span>
+    <div class="popup-top">
+      ${mediaHTML}
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span class="upcoming-type-badge type-video">${esc(v.series)}</span>
+          <span class="status-badge ${statusClass}">${statusText}</span>
+        </div>
+        <h3 class="popup-title">${esc(v.title)}</h3>
+        <div data-rating-slot></div>
+      </div>
     </div>
-    <h3 class="popup-title">${esc(v.title)}</h3>
-    <div data-rating-slot></div>
 
     <div class="popup-info-grid">
       ${gameBox}
