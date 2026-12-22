@@ -1534,6 +1534,60 @@
     listEl.addEventListener('touchmove', clearPress);
     listEl.addEventListener('touchcancel', clearPress);
 
+    // Balonu sağa kaydırınca alıntıla. Dinleyiciler dokunulan öğede: hareket sırasında DOM'dan silinse de bitiş olayı gelir
+    let endSwipe = null;
+    listEl.addEventListener('touchstart', e => {
+      endSwipe?.();
+      if (!extras || e.touches.length !== 1) return;
+      const target = e.target;
+      const bubble = target.closest('.chat-bubble');
+      if (!bubble || target.closest('video')) return;
+      const { clientX, clientY } = e.touches[0];
+      if (clientX < 24 || clientX > window.innerWidth - 24) return; // kenardan geri hareketi
+      const row = bubble.parentElement;
+      let locked = false;
+      let ready = false;
+      const move = ev => {
+        if (longPressed || ev.touches.length > 1 || !row.isConnected) return end();
+        const dx = ev.touches[0].clientX - clientX;
+        if (!locked) {
+          const dy = Math.abs(ev.touches[0].clientY - clientY);
+          if (Math.abs(dx) < 10 && dy < 10) return;
+          if (!ev.cancelable || dx < dy * 1.5) return end(); // dikey, sola ya da liste zaten kayıyor
+          locked = true;
+          row.classList.add('swiping');
+        }
+        bubble.style.transform = `translateX(${Math.max(0, Math.min(dx, 72))}px)`;
+        if ((dx >= 56) !== ready) {
+          ready = !ready;
+          row.classList.toggle('swipe-ready', ready);
+          if (ready) navigator.vibrate?.(10);
+        }
+      };
+      const finish = ev => {
+        if (locked && ev.cancelable) ev.preventDefault(); // kaydırma tıklamaya dönmesin
+        const reply = ready && ev.type === 'touchend' && !ev.touches.length && row.isConnected;
+        end();
+        if (!reply) return;
+        closePicker();
+        row.classList.remove('show-actions');
+        setReply(row.dataset.msgId);
+        inputEl.focus();
+      };
+      const end = () => {
+        target.removeEventListener('touchmove', move);
+        target.removeEventListener('touchend', finish);
+        target.removeEventListener('touchcancel', finish);
+        bubble.style.transform = '';
+        row.classList.remove('swiping', 'swipe-ready');
+        endSwipe = null;
+      };
+      target.addEventListener('touchmove', move, { passive: true });
+      target.addEventListener('touchend', finish);
+      target.addEventListener('touchcancel', finish);
+      endSwipe = end;
+    }, { passive: true });
+
     const rowOf = id => listEl.querySelector(`[data-msg-id="${CSS.escape(id)}"]`);
 
     const setReply = id => {

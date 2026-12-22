@@ -649,6 +649,22 @@
     -webkit-touch-callout: none;
   }
 }
+/* Sağa kaydırarak alıntılama: dikey kaydırma tarayıcıda, yatay hareket JS'te */
+.chat-messages { overflow-x: hidden; }
+.chat-shell:not(.no-extras) .chat-bubble { touch-action: pan-y pinch-zoom; }
+.chat-bubble { transition: transform 0.18s ease; }
+.chat-row.swiping .chat-bubble { transition: none; }
+.chat-row.swiping::before {
+  content: '↩';
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--yellow);
+  font-size: 1.3rem;
+  opacity: 0;
+}
+.chat-row.swipe-ready::before { opacity: 1; }
 .no-extras .chat-extra {
   display: none;
 }
@@ -1652,7 +1668,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-act, .nav-account-btn { transition: none; }
+  .chat-act, .nav-account-btn, .chat-bubble { transition: none; }
 }
 
 /* ==================== MOBİL ALT MENÜ ==================== */
