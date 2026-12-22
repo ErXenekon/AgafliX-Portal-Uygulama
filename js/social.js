@@ -2325,7 +2325,7 @@
     box.innerHTML = `
       <div class="polls-head">
         <h2 class="polls-title">Anketler</h2>
-        <button type="button" class="btn btn-secondary btn-sm" data-new aria-expanded="false">Yeni anket</button>
+        <button type="button" class="btn btn-secondary btn-sm ${isAdmin() ? '' : 'hidden'}" data-new aria-expanded="false">Yeni anket</button>
       </div>
       <div class="social-msg hidden" data-msg></div>
       <form class="social-form ann-card hidden" novalidate>
