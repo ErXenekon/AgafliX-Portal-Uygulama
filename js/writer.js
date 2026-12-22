@@ -423,6 +423,7 @@ function renderWriterChapterView(series) {
   }
 
   readerEl.innerHTML = `
+    <div data-rating-slot></div>
     <article class="writer-story-card">
       <div class="writer-story-top">
         <div>

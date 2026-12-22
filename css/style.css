@@ -1506,6 +1506,24 @@ a {
   color: var(--text);
 }
 
+/* Uzun pencerede kaydırınca da sağ üstte kalır */
+#event-popup .popup-close {
+  position: sticky;
+  top: 12px;
+  right: auto;
+  z-index: 5;
+  width: 40px;
+  height: 40px;
+  margin: 0 0 -40px auto;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+/* YouTube'un kendi düğmeleri çarpının altında kalmasın */
+.popup-close + .popup-video-embed {
+  margin-top: 50px;
+}
+
 .popup-title {
   font-family: var(--font-title);
   font-size: 1.25rem;

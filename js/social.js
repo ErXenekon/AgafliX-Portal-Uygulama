@@ -1203,24 +1203,40 @@
     let seq = 0;
     const uid = currentUser().id;
     const mine = () => list.find(r => r.user === uid);
+    const slider = box.querySelector('.rating-slider');
+    const mineEl = box.querySelector('.rating-mine .score-badge');
+    const mineWord = box.querySelector('.rating-mine-word');
+    let dragging = false;
+    let wanted = null; // kaydedilecek değer, 0 = puanı kaldır
+    let saveTimer = null;
+
+    const paintMine = score => {
+      const look = scoreLook(score || null);
+      slider.value = score;
+      slider.style.cssText = `${look.style};--fill:${score / 10}`;
+      slider.setAttribute('aria-valuetext', score ? `${score}, ${look.word}` : 'Puan yok');
+      mineEl.style.cssText = look.style;
+      mineEl.textContent = score || '–';
+      mineWord.textContent = score ? look.word : 'Kaydırarak puan ver';
+    };
 
     const paint = () => {
       const look = scoreLook(averageOf(list));
       bigEl.style.cssText = look.style;
       bigEl.textContent = look.text;
       wordEl.textContent = look.word;
-      countEl.textContent = list.length ? `${list.length} üye puanına göre` : '';
-      distEl.classList.toggle('hidden', !list.length);
+      countEl.textContent = list.length ? `Üye puanı · ${list.length} üye` : 'Üye puanı';
+      distEl.parentElement.classList.toggle('hidden', !list.length);
       distEl.innerHTML = [[10, 10], [9, 9], [8, 8], [7, 7], [6, 6], [5, 5], [1, 4]].map(([min, max]) => {
         const n = list.filter(r => r.score >= min && r.score <= max).length;
         const look = scoreLook(max);
         return `<li style="${look.style}"><span>${look.word} (${min === max ? max : `${min}-${max}`})</span><span class="rating-track" aria-hidden="true"><span style="width:${list.length ? n / list.length * 100 : 0}%"></span></span><span>${n}</span></li>`;
       }).join('');
       onList(list);
-      const score = mine()?.score;
-      box.querySelectorAll('[data-score]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.score) === score)));
+      if (!dragging && wanted === null) paintMine(mine()?.score || 0);
     };
-    const load = async () => {
+    // keep: pencere kapansa da liste güncel kalsın, sıradaki kayıt eski kayda göre yapılmasın
+    const load = async keep => {
       const mySeq = ++seq;
       const res = await pb.collection('ratings').getFullList({ filter: pb.filter('item = {:i}', { i: item }), requestKey: null });
       if (mySeq !== seq) return;
@@ -1230,33 +1246,48 @@
         else averages.delete(item);
         applyScores();
       }
+      if (keep) list = res;
       if (!alive()) return;
       list = res;
       paint();
       box.classList.remove('hidden');
     };
 
-    box.addEventListener('click', async e => {
-      const btn = e.target.closest('[data-score]');
-      // detail > 1: çift dokunuşun ikincisi puanı geri kaldırmasın
-      if (!btn || busy || e.detail > 1) return;
+    // Sürüklerken yalnız önizleme, bırakınca kayıt. Kayıt sürerken gelen yeni değer sıraya girer.
+    const save = async () => {
+      if (busy || wanted === null || currentUser()?.id !== uid) return;
       busy = true;
-      box.setAttribute('aria-busy', 'true');
       setStatusMsg(msgEl, '');
-      const score = Number(btn.dataset.score);
-      const old = mine();
       try {
-        if (old && old.score === score) await pb.collection('ratings').delete(old.id);
-        else if (old) await pb.collection('ratings').update(old.id, { score });
-        else await pb.collection('ratings').create({ item, user: uid, score });
-        await load();
+        while (wanted !== null) {
+          const score = wanted;
+          const old = mine();
+          if (score !== (old?.score || 0)) {
+            if (!score) await pb.collection('ratings').delete(old.id);
+            else if (old) await pb.collection('ratings').update(old.id, { score });
+            else await pb.collection('ratings').create({ item, user: uid, score });
+          }
+          if (wanted === score) wanted = null;
+          await load(true);
+        }
       } catch (err) {
-        await load().catch(() => {}); // başka cihazda değişmiş olabilir
+        wanted = null;
+        dragging = false;
+        await load(true).catch(() => {}); // başka cihazda değişmiş olabilir
         setStatusMsg(msgEl, formatError(err, 'Puan kaydedilemedi.'), 'error');
       } finally {
         busy = false;
-        box.removeAttribute('aria-busy');
       }
+    };
+    slider.addEventListener('input', () => {
+      dragging = true;
+      paintMine(Number(slider.value));
+    });
+    slider.addEventListener('change', () => {
+      dragging = false;
+      wanted = Number(slider.value);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 300); // ok tuşuyla art arda değişimde tek kayıt
     });
 
     const reload = () => load().catch(err => {
@@ -1266,8 +1297,26 @@
     return reload;
   }
 
+  const ratingBoxHTML = `
+    <div class="rating-box hidden">
+      <div class="rating-summary" aria-live="polite">
+        <span class="score-badge score-lg">–</span>
+        <div><span class="rating-count">Üye puanı</span><strong class="rating-word"></strong></div>
+      </div>
+      <div class="rating-mine">
+        <span class="score-badge">–</span>
+        <span>Senin puanın: <strong class="rating-mine-word"></strong></span>
+      </div>
+      <input type="range" class="rating-slider" min="0" max="10" step="1" value="0" aria-label="Senin puanın" />
+      <div class="rating-hint">Kaldırmak için en sola kaydır</div>
+      <div class="social-msg hidden"></div>
+      <details class="rating-details"><summary>Puan dağılımı</summary><ul class="rating-dist"></ul></details>
+    </div>`;
+
   async function renderVideoComments(container, slug) {
     if (!container || !slug) return;
+    // Puan kutusu yorumlardan ayrı, başlığın hemen altındaki yuvada durur
+    const ratingSlot = container.closest('#event-popup, #page-writer').querySelector('[data-rating-slot]');
     const gen = ++commentGen;
     const alive = () => gen === commentGen;
     safeUnsub(unsubComments);
@@ -1276,27 +1325,16 @@
     activeCommentContainer = container;
 
     if (!currentUser() || !isApproved()) {
+      ratingSlot.innerHTML = '';
       container.innerHTML = `<div class="video-comments-section"><h4 class="comments-heading">Yorumlar</h4><div class="comments-gate-slot"></div></div>`;
       renderAuthGate(container.querySelector('.comments-gate-slot'));
       return;
     }
 
     const draftKey = `${currentUser().id} ${slug}`;
+    ratingSlot.innerHTML = ratingBoxHTML;
     container.innerHTML = `
       <div class="video-comments-section">
-        <div class="rating-box hidden">
-          <h4 class="comments-heading">Üye puanı</h4>
-          <div class="rating-summary" aria-live="polite">
-            <span class="score-badge score-lg">–</span>
-            <div><strong class="rating-word"></strong><span class="rating-count"></span></div>
-          </div>
-          <ul class="rating-dist hidden" aria-label="Puan dağılımı"></ul>
-          <div class="rating-mine">Senin puanın</div>
-          <div class="rating-buttons" role="group" aria-label="10 üzerinden puanın">
-            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button type="button" class="rating-btn" style="${scoreLook(n).style}" data-score="${n}" aria-pressed="false" aria-label="${n} puan, ${scoreLook(n).word}">${n}</button>`).join('')}
-          </div>
-          <div class="social-msg hidden"></div>
-        </div>
         <div class="comments-header-row">
           <h4 class="comments-heading">Yorumlar (<span id="comments-count">0</span>)</h4>
         </div>
@@ -1381,7 +1419,7 @@
       charCountEl.textContent = `${inputEl.value.length} / 1000`;
       commentDrafts.set(draftKey, inputEl.value);
     });
-    const reloadRating = renderRating(container.querySelector('.rating-box'), slug, alive, list => {
+    const reloadRating = renderRating(ratingSlot.querySelector('.rating-box'), slug, alive, list => {
       scores.clear();
       list.forEach(r => scores.set(r.user, r.score));
       paintCommentScores();

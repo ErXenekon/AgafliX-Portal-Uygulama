@@ -292,9 +292,10 @@ function openProductionModal(prod) {
   const progressVal = Math.max(0, Math.min(100, Number(prod.progress) || 0));
 
   popup.innerHTML = `
-    <button class="popup-close" id="popup-close-btn">✕</button>
+    <button class="popup-close" id="popup-close-btn" aria-label="Kapat">✕</button>
     <span class="upcoming-type-badge type-video">YAPIM DETAYI</span>
     <h3 class="popup-title">${esc(prod.title)}</h3>
+    <div data-rating-slot></div>
     <div class="popup-meta">📁 Seri: <strong style="color:var(--text)">${esc(prod.series)}</strong>${prod.game ? ` · 🎮 Oyun: <strong style="color:var(--text)">${esc(prod.game)}</strong>` : ''}</div>
     <div class="popup-meta">📅 Hedef Yayın: <strong style="color:var(--yellow)">${esc(prod.publishDateLabel)}</strong> · ⚡ İlerleme: <strong style="color:var(--yellow)">%${progressVal}</strong> · ✨ Özel Edit: <strong style="color:var(--yellow)">${esc(prod.specialEdits || '--')}</strong></div>
     <div class="popup-desc">
@@ -414,13 +415,14 @@ function openVideoDetailModal(v) {
       </div>`;
 
   popup.innerHTML = `
-    <button class="popup-close" id="popup-close-btn">✕</button>
+    <button class="popup-close" id="popup-close-btn" aria-label="Kapat">✕</button>
     ${mediaHTML}
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <span class="upcoming-type-badge type-video">${esc(v.series)}</span>
       <span class="status-badge ${statusClass}">${statusText}</span>
     </div>
     <h3 class="popup-title">${esc(v.title)}</h3>
+    <div data-rating-slot></div>
 
     <div class="popup-info-grid">
       ${gameBox}
@@ -438,7 +440,6 @@ function openVideoDetailModal(v) {
 
     <div class="popup-actions">
       ${actionBtn}
-      <button class="btn btn-secondary" id="modal-close-secondary">Kapat</button>
     </div>
 
     <div id="video-marks" class="video-marks"></div>
@@ -449,7 +450,6 @@ function openVideoDetailModal(v) {
   popup.classList.add('visible');
 
   document.getElementById('popup-close-btn')?.addEventListener('click', closePopup);
-  document.getElementById('modal-close-secondary')?.addEventListener('click', closePopup);
   document.getElementById('modal-go-tracker')?.addEventListener('click', () => {
     closePopup();
     showPage('page-tracker');
@@ -638,7 +638,7 @@ function openEventPopup(events, dateStr) {
     : '';
 
   popup.innerHTML = `
-    <button class="popup-close" id="popup-close-btn">✕</button>
+    <button class="popup-close" id="popup-close-btn" aria-label="Kapat">✕</button>
     <span class="upcoming-type-badge type-${evType}">${esc(typeLabel(ev.type))}</span>
     <h3 class="popup-title">${esc(ev.title)}</h3>
     <div class="popup-meta">📅 ${esc(dateDisplay)}</div>
@@ -662,6 +662,7 @@ function closePopup() {
   document.getElementById('popup-overlay')?.classList.remove('visible');
   const popup = document.getElementById('event-popup');
   if (popup) {
+    popup.scrollTop = 0; // sonraki pencere baştan açılsın
     popup.classList.remove('visible');
     // Video iframe'inin kapanınca durması için içeriği temizle
     popup.innerHTML = '';
@@ -737,6 +738,7 @@ function openGameModal(g) {
     <img src="${esc(cleanUrl(g.cover) || 'assets/logo.png')}" alt="${esc(g.name)}" class="popup-video-cover" />
     <span class="game-status ${statusCls}">${esc(statusTxt)}</span>
     <h3 class="popup-title">${esc(g.icon)} ${esc(g.name)}</h3>
+    <div data-rating-slot></div>
     <div class="popup-desc">${esc(g.description).replace(/\r?\n/g, '<br>')}</div>
     <div id="video-comments"></div>
   `;
