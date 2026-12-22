@@ -713,8 +713,25 @@
     });
   }
 
+  // Sunucuya "sohbeti gördüm": bildirimde okunmamışlar oradan sayılır. 3 sn'de en çok bir istek, sonuncusu kaybolmaz.
+  let okunduSon = 0;
+  let okunduZaman = null;
+
+  function okunduGonder() {
+    clearTimeout(okunduZaman);
+    okunduZaman = null;
+    if (!unreadUid) return;
+    okunduSon = Date.now();
+    pb.send('/api/agaflix/sohbet-okundu', { method: 'POST', requestKey: null }).catch(() => {}); // eski sunucu: sessiz geç
+  }
+
+  function okunduBildir() {
+    if (!okunduZaman) okunduZaman = setTimeout(okunduGonder, Math.max(0, okunduSon + 3000 - Date.now()));
+  }
+
   function markSeen(kind, created) {
     if (!unreadUid) return;
+    if (kind === 'chat' && created) okunduBildir();
     if (created && created > (localStorage.getItem(seenKey(kind)) || '')) localStorage.setItem(seenKey(kind), created);
     unreadSeq[kind]++;
     clearTimeout(unreadTimers[kind]);
@@ -756,6 +773,9 @@
     unreadUnsubs.forEach(safeUnsub);
     unreadUnsubs = [];
     unreadUid = uid;
+    clearTimeout(okunduZaman); // bekleyen istek yeni hesaba yazılmasın
+    okunduZaman = null;
+    okunduSon = 0;
     Object.keys(UNREAD).forEach(kind => {
       markSeen(kind, ''); // bekleyen zamanlayıcıyı ve rozeti temizle
       setBadge(kind, 0);
@@ -777,6 +797,8 @@
   }
 
   document.addEventListener('visibilitychange', () => {
+    // Arka plana geçerken bekleyen hemen gitsin: geç giderse görmediklerini de okunmuş sayar
+    if (document.visibilityState !== 'visible' && okunduZaman) okunduGonder();
     if (document.visibilityState !== 'visible' || !unreadUid) return;
     Object.keys(UNREAD).forEach(kind => {
       if (isViewing(kind)) markSeen(kind, kind === 'chat' ? newestCreated(chatMessagesCache) : annNewest);
