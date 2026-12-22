@@ -1726,12 +1726,25 @@
 }
 
 /* ==================== ÜYE PUANI ==================== */
+/* --score-bg: puanın kademe rengi (social.js scoreLook); puansızda gri */
+.score-badge { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 3px; border-radius: 4px; background: var(--score-bg, #8A8A96); color: #09090C; font-size: 0.74rem; font-weight: 800; }
+.score-lg { width: 68px; height: 68px; border-radius: 10px; font-size: 1.7rem; }
+.score-card { position: absolute; left: 10px; bottom: 10px; z-index: 2; min-width: 32px; height: 32px; font-size: 0.85rem; }
+.comment-head .score-badge { margin-right: auto; }
 .rating-box { margin-bottom: 18px; }
-.rating-avg { font-size: 0.82rem; font-weight: 700; color: var(--text-muted); }
+.rating-summary { display: flex; align-items: center; gap: 14px; margin: 10px 0 12px; }
+.rating-summary strong, .rating-summary .rating-count { display: block; }
+.rating-count { font-size: 0.8rem; color: var(--text-muted); }
+.rating-dist { list-style: none; margin: 0 0 14px; padding: 0; font-size: 0.78rem; color: var(--text-muted); }
+.rating-dist li { display: grid; grid-template-columns: 104px 1fr 3ch; align-items: center; gap: 8px; text-align: right; }
+.rating-dist li > :first-child { text-align: left; }
+.rating-track { height: 8px; border-radius: 4px; background: var(--bg-surface); overflow: hidden; }
+.rating-track span { display: block; height: 100%; background: var(--score-bg); }
+.rating-mine { margin-bottom: 6px; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); }
 .rating-buttons { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 @media (min-width: 600px) { .rating-buttons { grid-template-columns: repeat(10, 1fr); } }
-.rating-btn { min-width: 0; height: 40px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--text); font-weight: 700; }
-.rating-btn[aria-pressed="true"] { background: var(--yellow); border-color: var(--yellow); color: #09090C; }
+.rating-btn { min-width: 0; height: 40px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--score-bg); color: var(--score-bg); font-weight: 700; }
+.rating-btn[aria-pressed="true"] { background: var(--score-bg); color: #09090C; }
 .rating-box .social-msg { margin: 8px 0 0; }
 #writer-social { margin-top: 16px; }
 #writer-social .video-comments-section { margin-top: 0; padding-top: 0; border-top: 0; }

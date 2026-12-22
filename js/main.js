@@ -214,7 +214,7 @@ function renderProductionStudio(containerId, selectorId) {
     <div class="studio-wrapper">
       <!-- Sol: Proje Kartı -->
       <div class="studio-left-card">
-        <div class="studio-thumb-box">
+        <div class="studio-thumb-box" data-rate-item="yapim:${esc(currentProd.id)}">
           <img src="${esc(thumbUrl)}" alt="${esc(currentProd.title)}" />
           <div class="studio-thumb-overlay"></div>
           <div class="studio-badge-top">
@@ -275,6 +275,8 @@ function renderProductionStudio(containerId, selectorId) {
       </div>
     </div>
   `;
+
+  if (typeof applyScores === 'function') applyScores(container);
 
   container.querySelectorAll('[data-open-prod]').forEach(btn => {
     btn.addEventListener('click', () => openProductionModal(currentProd));
@@ -352,6 +354,7 @@ function renderVideos() {
 
 function bindVideoClicks(container) {
   if (typeof applyWatchedTicks === 'function') applyWatchedTicks(container);
+  if (typeof applyScores === 'function') applyScores(container);
   container.querySelectorAll('.video-card[data-video-id]').forEach(card => {
     card.addEventListener('click', () => {
       const video = AGAFLIX_DATA.videos.find(v => v.id === card.dataset.videoId);
@@ -476,7 +479,7 @@ function videoCardHTML(v) {
 
   return `
     <article class="video-card" data-video-id="${esc(v.id)}" style="cursor:pointer">
-      <div class="video-thumb-wrap">
+      <div class="video-thumb-wrap" data-rate-item="${esc(v.id)}">
         <img src="${esc(thumbUrl)}" alt="${esc(v.title)}" class="video-thumb" loading="lazy" />
         <span class="video-thumb-badge">${esc(v.series)}</span>
         ${v.duration && v.duration !== '--' ? `<span class="video-duration-badge">${esc(v.duration)}</span>` : ''}
@@ -683,7 +686,7 @@ function renderGames() {
 
     return `
       <article class="game-card" data-game="${i}" tabindex="0" role="button" aria-label="${esc(g.name)} ayrıntıları">
-        <div class="game-cover-wrap">
+        <div class="game-cover-wrap" data-rate-item="${esc(`oyun:${g.id}`.slice(0, 100))}">
           <img src="${esc(coverUrl)}" alt="${esc(g.name)}" loading="lazy" />
         </div>
         <div class="game-card-body">
@@ -700,6 +703,8 @@ function renderGames() {
       </article>
     `;
   }).join('');
+
+  if (typeof applyScores === 'function') applyScores(grid);
 
   grid.querySelectorAll('[data-game]').forEach(card => {
     const open = () => openGameModal(games[Number(card.dataset.game)]);

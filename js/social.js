@@ -1135,25 +1135,101 @@
     `;
   }
 
-  // Puan kutusu: ratings koleksiyonu yoksa (eski sunucu) gizli kalır
-  async function renderRating(box, item, alive) {
+  /* ==================== PUAN GÖRÜNÜMÜ ==================== */
+
+  // Ortalama, renk ve söz tek yerden; renk ve söz ekranda görünen yuvarlanmış değere göre
+  function scoreLook(avg) {
+    if (avg == null) return { style: '', text: '–', word: 'Henüz puan yok' };
+    const v = Math.round(avg * 10) / 10;
+    const tier = getWriterScoreColor(v); // Gelişim Matrisi ile aynı kademeler (writer.js)
+    return {
+      style: `--score-bg:${tier.stroke}`,
+      text: v.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+      word: tier.label
+    };
+  }
+
+  const averageOf = list => list.length ? list.reduce((sum, r) => sum + r.score, 0) / list.length : null;
+
+  let scoresUid = null;
+  let scoresSeq = 0;
+  let averages = new Map(); // içerik anahtarı -> ortalama
+
+  function applyScores(root = document) {
+    root.querySelectorAll('[data-rate-item]').forEach(wrap => {
+      const avg = averages.get(wrap.dataset.rateItem);
+      const look = avg == null ? null : scoreLook(avg);
+      wrap.querySelector('.score-card')?.remove();
+      if (look) wrap.insertAdjacentHTML('beforeend', `<span class="score-badge score-card" style="${look.style}" role="img" aria-label="Üye puanı ${look.text}, ${look.word}">${look.text}</span>`);
+      // role="button" kartta içerik okunmaz: puan kartın adına da yazılır
+      const button = wrap.closest('[role="button"][aria-label]');
+      if (!button) return;
+      button.dataset.label ||= button.getAttribute('aria-label');
+      button.setAttribute('aria-label', button.dataset.label + (look ? `, üye puanı ${look.text}` : ''));
+    });
+  }
+
+  // Bütün puanlar tek istekle alınır, kart başına istek yok
+  async function syncScores() {
+    const uid = isApproved() ? currentUser().id : null;
+    if (uid === scoresUid) return;
+    scoresUid = uid;
+    const seq = ++scoresSeq;
+    averages = new Map();
+    applyScores();
+    if (!uid) return;
+    try {
+      const rows = await pb.collection('ratings').getFullList({ fields: 'item,score', requestKey: null });
+      if (seq !== scoresSeq) return;
+      const byItem = new Map();
+      rows.forEach(r => byItem.set(r.item, [...(byItem.get(r.item) || []), r]));
+      byItem.forEach((list, item) => averages.set(item, averageOf(list)));
+      applyScores();
+    } catch (err) {
+      if (err.status !== 404) console.warn('Puanlar alınamadı:', err);
+    }
+  }
+
+  // Puan kutusu: ratings koleksiyonu yoksa (eski sunucu) gizli kalır.
+  // Dönen işlev puanları yeniden yükler; onList her yüklemede listeyi alır.
+  function renderRating(box, item, alive, onList) {
     let list = [];
     let busy = false;
     const msgEl = box.querySelector('.social-msg');
-    const avgEl = box.querySelector('.rating-avg');
+    const bigEl = box.querySelector('.score-lg');
+    const wordEl = box.querySelector('.rating-word');
+    const countEl = box.querySelector('.rating-count');
+    const distEl = box.querySelector('.rating-dist');
+    let seq = 0;
     const uid = currentUser().id;
     const mine = () => list.find(r => r.user === uid);
 
     const paint = () => {
-      const avg = list.reduce((sum, r) => sum + r.score, 0) / list.length;
-      avgEl.textContent = list.length
-        ? `${avg.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / 10 · ${list.length} puan`
-        : 'Henüz puan yok';
+      const look = scoreLook(averageOf(list));
+      bigEl.style.cssText = look.style;
+      bigEl.textContent = look.text;
+      wordEl.textContent = look.word;
+      countEl.textContent = list.length ? `${list.length} üye puanına göre` : '';
+      distEl.classList.toggle('hidden', !list.length);
+      distEl.innerHTML = [[10, 10], [9, 9], [8, 8], [7, 7], [6, 6], [5, 5], [1, 4]].map(([min, max]) => {
+        const n = list.filter(r => r.score >= min && r.score <= max).length;
+        const look = scoreLook(max);
+        return `<li style="${look.style}"><span>${look.word} (${min === max ? max : `${min}-${max}`})</span><span class="rating-track" aria-hidden="true"><span style="width:${list.length ? n / list.length * 100 : 0}%"></span></span><span>${n}</span></li>`;
+      }).join('');
+      onList(list);
       const score = mine()?.score;
       box.querySelectorAll('[data-score]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.score) === score)));
     };
     const load = async () => {
+      const mySeq = ++seq;
       const res = await pb.collection('ratings').getFullList({ filter: pb.filter('item = {:i}', { i: item }), requestKey: null });
+      if (mySeq !== seq) return;
+      // Pencere kapanmış olsa da karttaki ortalama güncellensin
+      if (scoresUid === uid) {
+        if (res.length) averages.set(item, averageOf(res));
+        else averages.delete(item);
+        applyScores();
+      }
       if (!alive()) return;
       list = res;
       paint();
@@ -1183,11 +1259,11 @@
       }
     });
 
-    try {
-      await load();
-    } catch (err) {
+    const reload = () => load().catch(err => {
       if (err.status !== 404) console.warn('Puanlar yüklenemedi:', err);
-    }
+    });
+    reload();
+    return reload;
   }
 
   async function renderVideoComments(container, slug) {
@@ -1209,12 +1285,15 @@
     container.innerHTML = `
       <div class="video-comments-section">
         <div class="rating-box hidden">
-          <div class="comments-header-row">
-            <h4 class="comments-heading">Üye puanı</h4>
-            <span class="rating-avg" aria-live="polite"></span>
+          <h4 class="comments-heading">Üye puanı</h4>
+          <div class="rating-summary" aria-live="polite">
+            <span class="score-badge score-lg">–</span>
+            <div><strong class="rating-word"></strong><span class="rating-count"></span></div>
           </div>
+          <ul class="rating-dist hidden" aria-label="Puan dağılımı"></ul>
+          <div class="rating-mine">Senin puanın</div>
           <div class="rating-buttons" role="group" aria-label="10 üzerinden puanın">
-            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button type="button" class="rating-btn" data-score="${n}" aria-pressed="false" aria-label="${n} puan">${n}</button>`).join('')}
+            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button type="button" class="rating-btn" style="${scoreLook(n).style}" data-score="${n}" aria-pressed="false" aria-label="${n} puan, ${scoreLook(n).word}">${n}</button>`).join('')}
           </div>
           <div class="social-msg hidden"></div>
         </div>
@@ -1243,6 +1322,16 @@
     const submitBtn = container.querySelector('#comment-submit-btn');
     const charCountEl = container.querySelector('#comment-char-count');
 
+    const scores = new Map(); // üye -> bu içeriğe verdiği puan
+    const paintCommentScores = () => {
+      listEl.querySelectorAll('.comment-item').forEach(el => {
+        const author = el.querySelector('.comment-author');
+        const score = scores.get(author.dataset.profile);
+        el.querySelector('.score-badge')?.remove();
+        if (score) author.insertAdjacentHTML('afterend', `<span class="score-badge" style="${scoreLook(score).style}" role="img" aria-label="Verdiği puan ${score}">${score}</span>`);
+      });
+    };
+
     const updateCount = () => {
       if (!listEl || !countEl) return;
       const items = listEl.querySelectorAll('.comment-item');
@@ -1262,6 +1351,7 @@
       if (emptyEl) emptyEl.remove();
       listEl.insertAdjacentHTML('beforeend', commentItemHTML(c));
       updateCount();
+      paintCommentScores();
     };
 
     // Silme delegasyonu
@@ -1291,7 +1381,11 @@
       charCountEl.textContent = `${inputEl.value.length} / 1000`;
       commentDrafts.set(draftKey, inputEl.value);
     });
-    renderRating(container.querySelector('.rating-box'), slug, alive);
+    const reloadRating = renderRating(container.querySelector('.rating-box'), slug, alive, list => {
+      scores.clear();
+      list.forEach(r => scores.set(r.user, r.score));
+      paintCommentScores();
+    });
 
     formEl.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1338,6 +1432,7 @@
         listEl.innerHTML = res.items.map(c => commentItemHTML(c)).join('');
       }
       updateCount();
+      paintCommentScores();
     } catch (err) {
       if (!alive()) return;
       listEl.innerHTML = '';
@@ -1353,6 +1448,7 @@
           if (!alive()) return;
           if (e.action === 'create' && e.record && e.record.video === slug) {
             appendComment(e.record);
+            reloadRating(); // yazar bu arada puan vermiş olabilir
           } else if (e.action === 'delete' && e.record) {
             listEl.querySelector(`[data-comment-id="${CSS.escape(e.record.id)}"]`)?.remove();
             updateCount();
@@ -3680,6 +3776,7 @@
   pb.authStore.onChange(() => {
     syncUnread();
     syncWatched();
+    syncScores();
     syncPush();
     updateNavAuth();
     refreshActiveSocialUI();
@@ -3690,6 +3787,7 @@
     updateNavAuth();
     syncUnread();
     syncWatched();
+    syncScores();
     pushDinle();
     syncPush();
     renderHomeAnnouncementBar();
@@ -3758,6 +3856,7 @@
   window.renderVideoMarks = renderVideoMarks;
   window.renderEventRsvps = renderEventRsvps;
   window.applyWatchedTicks = applyWatchedTicks;
+  window.applyScores = applyScores;
   window.unsubscribeVideoComments = unsubscribeVideoComments;
   window.leaveSocialPages = leaveSocialPages;
   window.initChatPage = initChatPage;
