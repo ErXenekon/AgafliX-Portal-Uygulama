@@ -13,6 +13,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/social.css" />
+  <link rel="stylesheet" href="css/shorts.css" />
 </head>
 <body>
 
@@ -127,6 +128,14 @@
     <div id="home-production-studio"></div>
   </section>
 
+  <!-- SHORTS (short yoksa gizli) -->
+  <section class="section container hidden" id="home-shorts" style="padding-top: 1rem;">
+    <div class="section-header">
+      <h2 class="section-title">Shorts</h2>
+    </div>
+    <div class="shorts-strip"></div>
+  </section>
+
   <!-- SON VİDEOLAR -->
   <section class="section container" style="padding-top: 1rem;">
     <div class="section-header">
@@ -209,6 +218,11 @@
         <h1 class="section-title">Videolar</h1>
         <p class="section-subtitle">Tüm AgafliX yayınları ve YouTube bağlantıları</p>
       </div>
+    </div>
+
+    <div id="videos-shorts" class="hidden">
+      <div class="section-header"><h2 class="section-title">Shorts</h2></div>
+      <div class="shorts-strip"></div>
     </div>
 
     <div id="series-tabs" class="filter-tabs"></div>
@@ -599,6 +613,7 @@
 <script src="js/vendor/pocketbase.umd.js"></script>
 <script src="js/social.js"></script>
 <script src="js/admin-content.js"></script>
+<script src="js/shorts.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

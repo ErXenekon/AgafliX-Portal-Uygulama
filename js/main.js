@@ -39,6 +39,7 @@ function showPage(pageId) {
     return;
   }
 
+  if (typeof closeShorts === 'function') closeShorts();
   if (typeof leaveSocialPages === 'function') leaveSocialPages(pageId);
 
   pages.forEach(p => p.classList.toggle('active', p.id === pageId));
@@ -321,7 +322,8 @@ function renderHomeVideos() {
   const grid = document.getElementById('home-videos-grid');
   if (!grid) return;
 
-  const latest = AGAFLIX_DATA.videos.slice(0, 4);
+  renderShortsStrip('home-shorts');
+  const latest = AGAFLIX_DATA.videos.filter(v => !isShort(v)).slice(0, 4);
   grid.innerHTML = latest.map(v => videoCardHTML(v)).join('');
   bindVideoClicks(grid);
 }
@@ -332,7 +334,9 @@ function renderVideos() {
   if (!grid || !seriesTabs) return;
 
   const esc = typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || ''));
-  const allSeries = ['Tümü', ...new Set(AGAFLIX_DATA.videos.map(v => v.series))];
+  renderShortsStrip('videos-shorts');
+  const videos = AGAFLIX_DATA.videos.filter(v => !isShort(v)); // short'lar yalnız şeritte
+  const allSeries = ['Tümü', ...new Set(videos.map(v => v.series))];
 
   seriesTabs.innerHTML = allSeries.map(s => `
     <button class="series-tab ${s === activeSeriesFilter ? 'active' : ''}" data-series="${esc(s)}">${esc(s)}</button>
@@ -346,8 +350,8 @@ function renderVideos() {
   });
 
   const filtered = activeSeriesFilter === 'Tümü'
-    ? AGAFLIX_DATA.videos
-    : AGAFLIX_DATA.videos.filter(v => v.series === activeSeriesFilter);
+    ? videos
+    : videos.filter(v => v.series === activeSeriesFilter);
 
   grid.innerHTML = filtered.map(v => videoCardHTML(v)).join('');
   bindVideoClicks(grid);
