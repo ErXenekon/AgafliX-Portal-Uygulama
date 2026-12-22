@@ -848,6 +848,8 @@
         <span class="social-role-badge ${roleCls}">${roleLabel}</span>
       </div>
       ${u.email ? `<div class="nav-acc-menu-email">${escapeHTML(u.email)}</div>` : ''}
+      ${pushEklentisi() ? `<button class="btn btn-secondary btn-sm nav-acc-logout-btn" id="nav-push-btn">Bildirimler…</button>
+      <p class="nav-acc-push-hint hidden" id="nav-push-hint" role="status"></p>` : ''}
       <button class="btn btn-secondary btn-sm nav-acc-logout-btn" id="nav-profile-edit-btn">Profili düzenle</button>
       <button class="btn btn-secondary btn-sm nav-acc-logout-btn" id="nav-logout-btn">Çıkış Yap</button>
     `;
@@ -864,6 +866,11 @@
 
     menu.classList.remove('hidden');
 
+    renderPushDurum();
+    document.getElementById('nav-push-btn')?.addEventListener('click', e => {
+      e.stopPropagation();
+      pushDokun(document.getElementById('nav-push-hint'));
+    });
     document.getElementById('nav-profile-edit-btn').addEventListener('click', () => {
       closeAccountMenu();
       openProfileEditor();
@@ -1378,6 +1385,7 @@
       renderAuthGate(root);
       return;
     }
+    temizleSohbetBildirimleri();
 
     root.innerHTML = `
       <div class="chat-shell no-extras">
@@ -3202,11 +3210,12 @@
 
   /* ==================== BİLDİRİMLER (yalnız Android uygulamasında) ==================== */
   // Eklentisiz eski APK'da ve tarayıcıda hiçbir şey yapmaz. Her tür Android ayarlarından ayrı susturulur.
-  const PUSH_KANALLAR = [['sohbet', 'Sohbet', 4], ['etiket', 'Etiketlemeler', 4], ['duyuru', 'Duyurular', 4], ['video', 'Yeni videolar', 3], ['etkinlik', 'Etkinlik hatırlatmaları', 4]];
-  const PUSH_SAYFALAR = ['page-chat', 'page-announcements', 'page-videos', 'page-calendar'];
+  const PUSH_KANALLAR = [['sohbet', 'Sohbet', 4], ['etiket', 'Etiketlemeler ve yanıtlar', 4], ['duyuru', 'Duyurular ve anketler', 4], ['video', 'Yeni videolar', 3], ['etkinlik', 'Etkinlikler', 4]];
+  const PUSH_SAYFALAR = ['page-chat', 'page-announcements', 'page-videos', 'page-calendar', 'page-admin'];
   const pushEklentisi = () => window.Capacitor?.Plugins?.PushNotifications;
   let pushUid; // ilk çalışmada undefined: çıkış yapılmış cihazın kaydı da silinsin
   let pushSira = Promise.resolve(); // hızlı çıkış/girişte işler sırayla yürür, eskisi yenisini ezmez
+  let pushKayitli; // sunucunun bu cihazı kaydettiği kullanıcı
 
   function pushDinle() {
     const Push = pushEklentisi();
@@ -3214,14 +3223,82 @@
     const uyar = err => console.warn('Bildirim:', err);
     Push.addListener('registration', ({ value }) => {
       if (!isApproved()) return;
-      pb.send('/api/agaflix/push-token', { method: 'POST', body: { token: value } }).catch(uyar);
+      const uid = currentUser().id;
+      pb.send('/api/agaflix/push-token', { method: 'POST', body: { token: value } })
+        .then(() => { pushKayitli = uid; renderPushDurum(); })
+        .catch(uyar);
     });
     Push.addListener('registrationError', uyar);
     // Bildirimden soğuk açılışta da çalışsın diye oturumdan bağımsız
     Push.addListener('pushNotificationActionPerformed', ({ notification }) => {
       const page = notification?.data?.page;
-      if (PUSH_SAYFALAR.includes(page)) showPage(page);
+      if (!PUSH_SAYFALAR.includes(page)) return;
+      if (page === 'page-admin') {
+        // Açık admin sayfasını yeniden çizmek kaydedilmemiş değişikliği siler
+        if (window.hasUnsavedAdminContent?.()) return;
+        adminActiveTab = 'pending';
+      }
+      showPage(page);
     });
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible') return;
+      temizleSohbetBildirimleri();
+      // Android ayarlarından yeni izin verilip dönüldüyse cihazı kaydet
+      if (isApproved() && pushKayitli !== currentUser().id && (await pushIzni()) === 'granted') yenidenKaydet();
+    });
+  }
+
+  const pushIzni = () => pushEklentisi().checkPermissions().then(p => p.receive, () => '');
+
+  function yenidenKaydet() {
+    pushUid = undefined;
+    syncPush();
+  }
+
+  // Yalnız sohbet, etiket ve yanıt bildirimlerini (sunucunun verdiği tag) çubuktan kaldırır
+  async function temizleSohbetBildirimleri() {
+    const Push = pushEklentisi();
+    if (!Push || getActivePageId() !== 'page-chat' || !isApproved()) return;
+    try {
+      const { notifications } = await Push.getDeliveredNotifications();
+      const sohbet = notifications.filter(n => n.tag === 'sohbet' || n.tag === 'etiket').map(({ id, tag }) => ({ id, tag }));
+      if (sohbet.length) await Push.removeDeliveredNotifications({ notifications: sohbet });
+    } catch (err) {
+      console.warn('Bildirimler temizlenemedi:', err);
+    }
+  }
+
+  // Profil menüsündeki durum satırı: gerçek izin + sunucudaki cihaz kaydı
+  async function pushDurumu() {
+    const izin = await pushIzni();
+    if (izin !== 'granted') return { izin, ad: 'izin verilmedi' };
+    return { izin, ad: isApproved() && pushKayitli === currentUser().id ? 'açık' : 'kapalı' };
+  }
+
+  async function renderPushDurum() {
+    const btn = document.getElementById('nav-push-btn');
+    if (!btn) return;
+    const { ad } = await pushDurumu();
+    btn.textContent = `Bildirimler: ${ad}`;
+  }
+
+  async function pushDokun(ipucu) {
+    let { izin, ad } = await pushDurumu();
+    if (izin === 'prompt' || izin === 'prompt-with-rationale') {
+      izin = (await pushEklentisi().requestPermissions().catch(() => ({}))).receive;
+    }
+    const ayarlar = 'Telefonda Ayarlar › Uygulamalar › AgafliX › Bildirimler';
+    let metin;
+    if (izin !== 'granted') metin = `${ayarlar} bölümünden bildirimlere izin ver.`;
+    else if (ad === 'açık') metin = `Kapatmak ya da tür seçmek için: ${ayarlar}.`;
+    else if (!isApproved()) metin = 'Hesabın onaylanınca açılır.';
+    else {
+      yenidenKaydet();
+      metin = 'Cihaz kaydediliyor. Açılmazsa bağlantını kontrol edip tekrar dokun.';
+    }
+    ipucu.textContent = metin;
+    ipucu.classList.remove('hidden');
+    renderPushDurum();
   }
 
   function syncPush() {
@@ -3236,6 +3313,7 @@
         if (!localStorage.getItem('push_kayit')) return;
         await Push.unregister(); // FCM jetonu ölür; sunucu UNREGISTERED alınca siler
         localStorage.removeItem('push_kayit');
+        pushKayitli = undefined;
         return;
       }
       let { receive } = await Push.checkPermissions();

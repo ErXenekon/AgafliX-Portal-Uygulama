@@ -1530,6 +1530,7 @@
 .avatar-lg { width: 96px; height: 96px; font-size: 1.8rem; }
 .nav-acc-menu-head .nav-acc-menu-name { flex: 1; min-width: 0; }
 .nav-acc-logout-btn + .nav-acc-logout-btn { margin-top: 6px; }
+.nav-acc-push-hint { margin: 0; font-size: 0.75rem; line-height: 1.4; color: var(--text-muted); max-width: 240px; }
 .author-btn {
   display: flex;
   align-items: center;
