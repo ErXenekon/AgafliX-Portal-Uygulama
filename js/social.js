@@ -26,6 +26,7 @@
   let chatMessagesCache = [];
   let chatGen = 0; // sayfadan çıkınca artar; bekleyen istek/abonelikler eskidiğini buradan anlar
   const CHAT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  let chatSelection = null; // mesaj seçme modu açıkken onu kapatan işlev
   // messages.video alanıyla aynı (sunucu/pb_migrations/1766301000)
   const VIDEO_TYPES = ['video/mp4', 'video/webm'];
   const VIDEO_MAX = 50 * 1024 * 1024;
@@ -1101,6 +1102,7 @@
   function leaveSocialPages(nextPageId) {
     if (nextPageId !== 'page-writer' && activeCommentContainer?.closest('#page-writer')) unsubscribeVideoComments();
     if (nextPageId !== 'page-chat') {
+      chatSelection?.();
       document.querySelectorAll('.chat-video').forEach(v => v.pause());
       safeUnsub(unsubChat);
       unsubChat = null;
@@ -1654,6 +1656,7 @@
     return `
       <div class="chat-row ${isMine ? 'mine' : 'other'} ${u && mentions.includes(u.id) ? 'mentioned' : ''}" data-msg-id="${escapeHTML(m.id)}" data-user-id="${escapeHTML(m.user)}">
         <div class="chat-actions">
+          <button type="button" class="chat-act" data-select title="Seç" aria-label="Seç">✓</button>
           <button type="button" class="chat-act chat-extra" data-reply title="Yanıtla" aria-label="Yanıtla">↩</button>
           <button type="button" class="chat-act chat-extra" data-react title="Tepki ekle" aria-label="Tepki ekle" aria-expanded="false">☺</button>
           ${m.text ? `<button type="button" class="chat-act" data-copy title="Kopyala" aria-label="Kopyala">⧉</button>` : ''}
@@ -1710,6 +1713,7 @@
     unsubReactions = null;
     const gen = ++chatGen;
     const alive = () => gen === chatGen;
+    chatSelection?.();
 
     if (!currentUser() || !isApproved()) {
       renderAuthGate(root);
@@ -1725,6 +1729,15 @@
             <div class="social-loading">Mesajlar yükleniyor...</div>
           </div>
           <button id="chat-new-btn" class="chat-new-btn hidden">Yeni mesaj ↓</button>
+          <div id="chat-toast" class="chat-new-btn chat-toast hidden" role="status">Kopyalandı</div>
+          <div id="chat-select-bar" class="chat-select-bar hidden" role="toolbar" aria-label="Seçili mesajlar">
+            <button type="button" data-sel="close" aria-label="Seçimi kapat" title="Kapat">✕</button>
+            <span class="chat-select-count" aria-live="polite"></span>
+            <button type="button" class="chat-extra" data-sel="reply" aria-label="Yanıtla" title="Yanıtla">↩</button>
+            <button type="button" class="chat-extra" data-sel="react" aria-label="Tepki ekle" title="Tepki ekle">☺</button>
+            <button type="button" data-sel="copy" aria-label="Kopyala" title="Kopyala">⧉</button>
+            <button type="button" class="chat-del-btn" data-sel="delete" aria-label="Seçilenleri sil">Sil</button>
+          </div>
         </div>
         <div id="chat-reply-bar" class="chat-reply-bar hidden">
           <div class="chat-reply-text" aria-live="polite"><strong id="chat-reply-author"></strong><span id="chat-reply-snippet"></span></div>
@@ -1840,6 +1853,7 @@
         items.forEach(m => m.expand?.reactions_via_message?.forEach(addReaction));
         regroupChat(listEl);
         listEl.scrollTop = top + listEl.scrollHeight - height;
+        syncSelection();
       } catch (err) {
         if (!alive()) return;
         olderFailed = true;
@@ -1856,31 +1870,165 @@
 
     newBtn.addEventListener('click', scrollToBottom);
 
-    // Uzun basma (mobil) ile silme butonunu göster/gizle
+    /* ---- Mesaj seçme ---- */
+    const shell = root.querySelector('.chat-shell');
+    const selectBar = document.getElementById('chat-select-bar');
+    const toast = document.getElementById('chat-toast');
+    const selected = new Set(); // mesaj id'leri; boşalınca mod kapanır
+    let deleting = false;
+
+    const selectedMessages = () => chatMessagesCache.filter(m => selected.has(m.id)); // zaman sırasıyla
+
+    const syncSelection = () => {
+      const on = selected.size > 0;
+      if (on !== shell.classList.contains('selecting')) {
+        // Çubuk listenin üstünü örter: dolgu kadar kaydırınca mesajlar yerinde kalır
+        const pad = () => parseFloat(getComputedStyle(listEl).paddingTop);
+        const top = listEl.scrollTop;
+        const before = pad();
+        shell.classList.toggle('selecting', on);
+        listEl.scrollTop = top + pad() - before;
+        selectBar.classList.toggle('hidden', !on);
+        chatSelection = on ? closeSelection : null;
+        if (on) {
+          history.scrollRestoration = 'manual';
+          history.pushState({ chatSelect: true }, ''); // telefonun geri tuşu yalnız modu kapatsın
+        } else if (history.state?.chatSelect) {
+          history.back();
+        }
+      }
+      listEl.querySelectorAll('.chat-row').forEach(row => {
+        const picked = selected.has(row.dataset.msgId);
+        row.classList.toggle('selected', picked);
+        if (on) {
+          row.setAttribute('role', 'checkbox');
+          row.setAttribute('aria-checked', String(picked));
+          row.tabIndex = 0;
+        } else {
+          ['role', 'aria-checked', 'tabindex'].forEach(a => row.removeAttribute(a));
+        }
+      });
+      if (!on) return;
+      const list = selectedMessages();
+      const me = currentUser()?.id;
+      const show = (action, visible) => selectBar.querySelector(`[data-sel="${action}"]`).classList.toggle('hidden', !visible);
+      selectBar.querySelector('.chat-select-count').textContent = `${selected.size} seçili`;
+      show('reply', selected.size === 1);
+      show('react', selected.size === 1);
+      show('copy', list.some(m => m.text));
+      show('delete', isAdmin() || list.every(m => m.user === me));
+    };
+
+    const closeSelection = () => {
+      closePicker();
+      selected.clear();
+      syncSelection();
+    };
+
+    const toggleSelect = id => {
+      closePicker();
+      if (!selected.delete(id)) selected.add(id);
+      syncSelection();
+    };
+
+    const deleteSelected = async () => {
+      const ids = selectedMessages().map(m => m.id);
+      if (deleting || !ids.length) return;
+      const one = ids.length === 1;
+      if (!await socialConfirm(one ? 'Mesajı Sil' : 'Mesajları Sil', `${one ? 'Bu mesajı' : `${ids.length} mesajı`} silmek istediğine emin misin?`, 'Sil')) return;
+      deleting = true;
+      setStatusMsg(msgBar, '');
+      let failed = 0;
+      let error;
+      for (const id of ids) {
+        try {
+          await pb.collection('messages').delete(id);
+        } catch (err) {
+          if (err.status !== 404 || rowOf(id)) { // satır gittiyse başkası silmiş
+            failed++;
+            error = err;
+            continue;
+          }
+        }
+        removeMessage(id);
+      }
+      deleting = false;
+      if (failed) setStatusMsg(msgBar, formatError(error, `${failed} mesaj silinemedi.`), 'error');
+      else closeSelection();
+    };
+
+    selectBar.addEventListener('click', async e => {
+      const action = e.target.closest('[data-sel]')?.dataset.sel;
+      const list = selectedMessages();
+      if (action === 'close') closeSelection();
+      if (action === 'delete') deleteSelected();
+      if (!list.length) return;
+      if (action === 'reply') {
+        setReply(list[0].id);
+        closeSelection();
+        inputEl.focus();
+      }
+      if (action === 'react') openPicker(rowOf(list[0].id));
+      if (action === 'copy') {
+        const texts = list.filter(m => m.text);
+        const text = texts.length > 1 ? texts.map(m => `${chatAuthor(m)}: ${m.text}`).join('\n') : texts[0].text;
+        if (!await copyText(text)) return setStatusMsg(msgBar, 'Kopyalanamadı.', 'error');
+        closeSelection();
+        toast.classList.remove('hidden');
+        setTimeout(() => toast.classList.add('hidden'), 1500);
+      }
+    });
+
+    // Seçme modunda satıra dokunmak yalnız seçer (CSS içerideki öğeleri dokunulmaz yapar)
+    listEl.addEventListener('click', e => {
+      const row = e.target.closest('.chat-row');
+      if (!selected.size || !row || e.target.closest('.chat-picker')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSelect(row.dataset.msgId);
+    }, true);
+    listEl.addEventListener('keydown', e => {
+      if (!selected.size || !e.target.matches('.chat-row') || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      toggleSelect(e.target.dataset.msgId);
+    });
+
+    // Satırın herhangi bir yerine uzun basınca seç
     let pressTimer = null;
+    let pressAt = null;
+    const clearPress = () => { clearTimeout(pressTimer); pressTimer = null; };
     listEl.addEventListener('touchstart', e => {
+      clearPress();
       longPressed = false;
       const row = e.target.closest('.chat-row');
-      if (!row) return;
-      if (e.target.closest('button:not(.chat-photo)')) return;
+      if (!row || e.touches.length > 1 || e.target.closest('.chat-picker')) return;
+      pressAt = e.touches[0];
       pressTimer = setTimeout(() => {
         longPressed = true;
-        listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
-          if (r !== row) r.classList.remove('show-actions');
-        });
-        row.classList.toggle('show-actions');
+        if (!row.isConnected) return;
+        toggleSelect(row.dataset.msgId);
+        navigator.vibrate?.(10);
       }, 450);
     }, { passive: true });
-    const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
-    listEl.addEventListener('touchend', clearPress);
-    listEl.addEventListener('touchmove', clearPress);
+    listEl.addEventListener('touchmove', e => {
+      const t = e.touches[0];
+      if (Math.abs(t.clientX - pressAt?.clientX) > 10 || Math.abs(t.clientY - pressAt?.clientY) > 10) clearPress();
+    }, { passive: true });
+    listEl.addEventListener('touchend', e => {
+      clearPress();
+      if (longPressed && e.cancelable) e.preventDefault(); // parmağı kaldırmak tıklamaya dönmesin
+    });
     listEl.addEventListener('touchcancel', clearPress);
+    // Telefonda uzun basınca tarayıcının menüsü çıkmasın
+    listEl.addEventListener('contextmenu', e => {
+      if ((longPressed || pressTimer || e.pointerType === 'touch') && e.target.closest('.chat-row')) e.preventDefault();
+    });
 
     // Balonu sağa kaydırınca alıntıla. Dinleyiciler dokunulan öğede: hareket sırasında DOM'dan silinse de bitiş olayı gelir
     let endSwipe = null;
     listEl.addEventListener('touchstart', e => {
       endSwipe?.();
-      if (!extras || e.touches.length !== 1) return;
+      if (!extras || selected.size || e.touches.length !== 1) return;
       const target = e.target;
       const bubble = target.closest('.chat-bubble');
       if (!bubble || target.closest('video')) return;
@@ -1912,7 +2060,6 @@
         end();
         if (!reply) return;
         closePicker();
-        row.classList.remove('show-actions');
         setReply(row.dataset.msgId);
         inputEl.focus();
       };
@@ -2007,6 +2154,8 @@
       regroupChat(listEl);
       listEl.querySelectorAll(`[data-quote="${CSS.escape(id)}"]`).forEach(q => q.remove());
       if (replyTarget === id) setReply(null);
+      selected.delete(id);
+      syncSelection();
     };
 
     const closePicker = () => {
@@ -2042,7 +2191,9 @@
     };
 
     listEl.addEventListener('keydown', e => {
-      if (e.key === 'Escape') closePicker();
+      if (e.key !== 'Escape' || !listEl.querySelector('.chat-picker')) return;
+      e.preventDefault(); // ilk Escape seçiciyi kapatır, seçim kalır
+      closePicker();
     });
 
     listEl.addEventListener('click', e => {
@@ -2051,9 +2202,6 @@
         return;
       }
       const row = e.target.closest('.chat-row');
-      listEl.querySelectorAll('.chat-row.show-actions').forEach(r => {
-        if (r !== row) r.classList.remove('show-actions');
-      });
       const btn = e.target.closest('button');
       if (!row || !btn) {
         if (!e.target.closest('.chat-picker')) closePicker();
@@ -2062,9 +2210,7 @@
       const mid = row.dataset.msgId;
       if (btn.hasAttribute('data-photo')) {
         const m = chatMessagesCache.find(x => x.id === mid);
-        const held = longPressed; // uzun basma eylem düğmelerini açar, fotoğrafı değil
-        longPressed = false;
-        if (m && !held) openPhoto(m);
+        if (m) openPhoto(m);
         return;
       }
       if (btn.dataset.profile) {
@@ -2085,11 +2231,16 @@
         openPicker(row);
         return;
       }
+      if (btn.hasAttribute('data-select')) {
+        toggleSelect(mid);
+        row.focus({ preventScroll: true });
+        return;
+      }
       if (btn.dataset.emoji) toggleReaction(mid, btn.dataset.emoji);
       closePicker();
+      if (btn.hasAttribute('data-pick')) closeSelection();
       if (btn.hasAttribute('data-reply')) {
         setReply(mid);
-        row.classList.remove('show-actions');
         inputEl.focus();
       }
       if (btn.dataset.quote) showOriginal(btn.dataset.quote);
@@ -2120,6 +2271,7 @@
       listEl.insertAdjacentHTML('beforeend', chatBubbleHTML(m, members));
       chatMessagesCache.push(m);
       regroupChat(listEl);
+      syncSelection();
       if (isViewing('chat')) markSeen('chat', m.created);
 
       const u = currentUser();
@@ -3766,8 +3918,8 @@
 
   /* ==================== BİLDİRİMLER (yalnız Android uygulamasında) ==================== */
   // Eklentisiz eski APK'da ve tarayıcıda hiçbir şey yapmaz. Her tür Android ayarlarından ayrı susturulur.
-  const PUSH_KANALLAR = [['sohbet', 'Sohbet', 4], ['etiket', 'Etiketlemeler ve yanıtlar', 4], ['duyuru', 'Duyurular ve anketler', 4], ['video', 'Yeni videolar', 3], ['etkinlik', 'Etkinlikler', 4]];
-  const PUSH_SAYFALAR = ['page-chat', 'page-announcements', 'page-videos', 'page-calendar', 'page-admin'];
+  const PUSH_KANALLAR = [['sohbet', 'Sohbet', 4], ['etiket', 'Etiketlemeler ve yanıtlar', 4], ['duyuru', 'Duyurular ve anketler', 4], ['video', 'Yeni videolar ve içerikler', 3], ['etkinlik', 'Etkinlikler', 4]];
+  const PUSH_SAYFALAR = ['page-chat', 'page-announcements', 'page-videos', 'page-calendar', 'page-writer', 'page-games', 'page-tracker', 'page-admin'];
   const pushEklentisi = () => window.Capacitor?.Plugins?.PushNotifications;
   let pushUid; // ilk çalışmada undefined: çıkış yapılmış cihazın kaydı da silinsin
   let pushSira = Promise.resolve(); // hızlı çıkış/girişte işler sırayla yürür, eskisi yenisini ezmez
@@ -3969,6 +4121,20 @@
   window.applyScores = applyScores;
   window.unsubscribeVideoComments = unsubscribeVideoComments;
   window.leaveSocialPages = leaveSocialPages;
+  // Seçme modu: geri tuşu ve Escape. Üstte pencere varsa önce o kapanır
+  window.addEventListener('popstate', e => {
+    if (!chatSelection || e.state?.chatSelect) return;
+    const top = [...document.querySelectorAll('.event-popup.visible')].pop();
+    if (!top) return chatSelection();
+    top.querySelector('.popup-close')?.click();
+    history.forward();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.event-popup.visible')) chatSelection?.();
+  });
+  // Seçim açıkken sayfa yenilendiyse geçmişte kalan kayıt atılır
+  if (history.state?.chatSelect) history.back();
+
   window.initChatPage = initChatPage;
   window.initAnnouncementsPage = initAnnouncementsPage;
   window.initAdminPage = initAdminPage;

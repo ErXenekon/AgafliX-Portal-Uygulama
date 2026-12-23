@@ -521,25 +521,28 @@
 .chat-messages {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
+  --chat-pad: 16px;
+  padding: 16px var(--chat-pad);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+/* Satır liste kenarından kenarına: yandaki boşluk da seçilebilir */
 .chat-row {
   display: flex;
   flex-direction: column;
-  max-width: 85%;
+  margin-inline: calc(-1 * var(--chat-pad));
+  padding-inline: var(--chat-pad);
 }
 
+.chat-row > :not(.chat-actions) { max-width: 85%; }
+
 .chat-row.mine {
-  align-self: flex-end;
   align-items: flex-end;
 }
 
 .chat-row.other {
-  align-self: flex-start;
   align-items: flex-start;
 }
 
@@ -609,8 +612,8 @@
   gap: 2px;
   z-index: 3;
 }
-.chat-row.mine .chat-actions { right: 0; }
-.chat-row.other .chat-actions { left: 0; }
+.chat-row.mine .chat-actions { right: var(--chat-pad); }
+.chat-row.other .chat-actions { left: var(--chat-pad); }
 .chat-act {
   min-width: 36px;
   height: 36px;
@@ -629,7 +632,6 @@
   font-weight: 700;
   color: #FCA5A5;
 }
-.chat-row.show-actions .chat-act,
 .chat-row:focus-within .chat-act {
   opacity: 1;
   pointer-events: auto;
@@ -641,6 +643,7 @@
   }
 }
 @media (hover: none) {
+  .chat-actions { display: none; } /* telefonda yerini seçim çubuğu alır */
   .chat-row {
     -webkit-user-select: none;
     user-select: none;
@@ -655,7 +658,7 @@
 .chat-row.swiping::before {
   content: '↩';
   position: absolute;
-  left: 4px;
+  left: calc(var(--chat-pad) + 4px);
   top: 50%;
   transform: translateY(-50%);
   color: var(--yellow);
@@ -1067,10 +1070,11 @@
   }
 
   .chat-messages {
-    padding: 32px 6px 12px;
+    --chat-pad: 6px;
+    padding: 32px var(--chat-pad) 12px;
   }
 
-  .chat-row {
+  .chat-row > :not(.chat-actions) {
     max-width: 88%;
   }
 
@@ -1572,6 +1576,28 @@
 }
 .bnav-btn { position: relative; }
 .bnav-btn .nav-badge { position: absolute; top: 4px; left: calc(50% + 4px); margin: 0; }
+
+/* Mesaj seçme modu */
+.chat-select-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--yellow-border);
+}
+.chat-select-bar button { min-width: 44px; height: 44px; border-radius: 8px; color: var(--text); font-size: 1.1rem; }
+.chat-select-bar .chat-del-btn { color: #FCA5A5; font-size: 0.85rem; }
+.chat-select-count { flex: 1; min-width: 0; padding-left: 6px; font-weight: 700; }
+.selecting .chat-messages { padding-top: 62px; }
+.selecting .chat-row { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.selecting .chat-row > :not(.chat-picker) { pointer-events: none; }
+.selecting .chat-actions { display: none; }
+.chat-row.selected { background: var(--yellow-soft); }
+.chat-toast { pointer-events: none; }
 
 .chat-messages { overflow-anchor: none; } /* eski mesaj eklerken kaydırmayı elle koruyoruz */
 .chat-older { text-align: center; font-size: 0.76rem; color: var(--text-dim); }
