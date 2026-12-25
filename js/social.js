@@ -227,6 +227,7 @@
       modal.setAttribute('aria-modal', 'true');
       document.body.appendChild(modal);
     }
+    modal.className = 'event-popup social-modal'; // önceki pencerenin görünümü kalmasın
     return { overlay, modal };
   }
 
@@ -235,10 +236,12 @@
     const modal = document.getElementById('social-modal');
     if (overlay) overlay.classList.remove('visible');
     if (modal) {
-      modal.classList.remove('visible', 'photo-modal');
+      modal.className = 'event-popup social-modal';
       modal.innerHTML = '';
       modal.onkeydown = null;
     }
+    if (sheetOpener?.isConnected) sheetOpener.focus({ preventScroll: true });
+    sheetOpener = null;
   }
 
   // Sayfa içi onay penceresi (alert/confirm yerine)
@@ -553,35 +556,31 @@
     return `<span class="avatar ${cls || ''}" aria-hidden="true">${escapeHTML(initials)}</span>`;
   }
 
+  let sheetOpener = null; // pencere kapanınca odak buraya döner
+
   function openSheet(html) {
     const { overlay, modal } = ensureSocialModalDOM();
+    if (!modal.contains(document.activeElement)) sheetOpener = document.activeElement;
     modal.innerHTML = `<button class="popup-close" data-close aria-label="Kapat">✕</button>${html}`;
     overlay.classList.add('visible');
     modal.classList.add('visible');
     overlay.onclick = closeSocialModal;
-    modal.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); closeSocialModal(); } };
+    modal.onkeydown = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); closeSocialModal(); }
+      if (e.key !== 'Tab') return;
+      // Odak pencerenin içinde döner
+      const items = [...modal.querySelectorAll('a[href], button, input, textarea, [tabindex="0"]')]
+        .filter(el => !el.disabled && el.offsetParent && !el.closest('[inert]'));
+      const edge = e.shiftKey ? items[0] : items[items.length - 1];
+      if (document.activeElement === edge) {
+        e.preventDefault();
+        items[e.shiftKey ? items.length - 1 : 0].focus();
+      }
+    };
     const x = modal.querySelector('[data-close]');
     x.addEventListener('click', closeSocialModal);
     x.focus();
     return modal;
-  }
-
-  // Video penceresi (#event-popup) ayrı bir DOM; bu kart onun üstünde açılır
-  async function openProfileCard(userId) {
-    const slot = openSheet(`<div class="profile-card"><div class="social-loading">Yükleniyor...</div></div>`).querySelector('.profile-card');
-    try {
-      const u = await pb.collection('users').getOne(userId, { requestKey: null });
-      if (!slot.isConnected) return;
-      const role = u.role === 'admin' || u.founder ? 'admin' : (u.approved ? 'approved' : 'pending');
-      slot.innerHTML = `
-        ${avatarHTML(u, 'avatar-lg')}
-        <h3 class="popup-title">${escapeHTML(u.name || 'Üye')}</h3>
-        <span class="social-role-badge ${role}">${u.founder ? 'Kurucu' : { admin: 'Admin', approved: 'Üye', pending: 'Onay bekliyor' }[role]}</span>
-        ${u.bio ? `<p class="profile-bio">${formatMultiline(u.bio)}</p>` : ''}
-      `;
-    } catch (err) {
-      if (slot.isConnected) slot.innerHTML = `<div class="social-empty">${escapeHTML(formatError(err, 'Profil yüklenemedi.'))}</div>`;
-    }
   }
 
   // Telefon fotoğrafları 5 MB'ı aşabilir: yüklemeden önce en fazla 512 px'e küçült
@@ -604,90 +603,6 @@
     } finally {
       URL.revokeObjectURL(url);
     }
-  }
-
-  function openProfileEditor() {
-    const u = currentUser();
-    if (!u) return;
-    const modal = openSheet(`
-      <h3 class="popup-title">Profili düzenle</h3>
-      <div class="social-msg hidden" data-msg></div>
-      <form class="social-form" novalidate>
-        <div class="profile-photo-row">
-          <div data-preview>${avatarHTML(u, 'avatar-lg')}</div>
-          <label class="btn btn-secondary btn-sm profile-pick">Fotoğraf seç<input type="file" accept="image/*" class="sr-file" /></label>
-          <button type="button" class="btn btn-secondary btn-sm profile-pick" data-remove>Fotoğrafı kaldır</button>
-        </div>
-        <label class="social-field"><span>Ad / Takma Ad</span><input type="text" name="name" maxlength="60" autocomplete="name" value="${escapeHTML(u.name || '')}" /></label>
-        <label class="social-field"><span>Hakkında (<b data-count></b> / 160)</span><textarea name="bio" maxlength="160">${escapeHTML(u.bio || '')}</textarea></label>
-        <button type="submit" class="btn btn-primary social-submit-btn">Kaydet</button>
-      </form>
-    `);
-
-    const form = modal.querySelector('form');
-    const msg = modal.querySelector('[data-msg]');
-    const preview = modal.querySelector('[data-preview]');
-    const removeBtn = modal.querySelector('[data-remove]');
-    const fileInput = form.querySelector('input[type="file"]');
-    const saveBtn = form.querySelector('[type="submit"]');
-    let photo; // undefined: dokunma, null: kaldır, File: yükle
-    let previewUrl = '';
-
-    const count = () => { modal.querySelector('[data-count]').textContent = form.elements.bio.value.length; };
-    count();
-    form.elements.bio.addEventListener('input', count);
-    removeBtn.classList.toggle('hidden', !u.avatar);
-
-    fileInput.addEventListener('change', async () => {
-      const file = fileInput.files[0];
-      fileInput.value = '';
-      if (!file) return;
-      setStatusMsg(msg, '');
-      saveBtn.disabled = true;
-      try {
-        photo = await resizeImage(file);
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        previewUrl = URL.createObjectURL(photo);
-        preview.innerHTML = `<img class="avatar avatar-lg" src="${previewUrl}" alt="Seçilen fotoğraf" />`;
-        removeBtn.classList.remove('hidden');
-      } catch (err) {
-        setStatusMsg(msg, 'Bu fotoğraf açılamadı. JPEG, PNG veya WebP bir fotoğraf seç.', 'error');
-      } finally {
-        saveBtn.disabled = false;
-      }
-    });
-
-    removeBtn.addEventListener('click', () => {
-      photo = null;
-      preview.innerHTML = avatarHTML({ name: form.elements.name.value }, 'avatar-lg');
-      removeBtn.classList.add('hidden');
-    });
-
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      setStatusMsg(msg, '');
-      const name = form.elements.name.value.trim();
-      if (!name) {
-        setStatusMsg(msg, 'Lütfen bir ad gir.', 'error');
-        return;
-      }
-      saveBtn.disabled = true;
-      saveBtn.textContent = 'Kaydediliyor...';
-      try {
-        // SDK kendi kaydını güncelleyince authStore'u yeniler; onChange arayüzü tazeler
-        await pb.collection('users').update(u.id, {
-          name,
-          bio: form.elements.bio.value.trim(),
-          ...(photo !== undefined && { avatar: photo })
-        });
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        if (form.isConnected) closeSocialModal();
-      } catch (err) {
-        setStatusMsg(msg, formatError(err, 'Profil kaydedilemedi.'), 'error');
-        saveBtn.disabled = false;
-        saveBtn.textContent = 'Kaydet';
-      }
-    });
   }
 
   /* ==================== OKUNMAMIŞ ROZETLERİ ==================== */
@@ -2024,18 +1939,18 @@
       if ((longPressed || pressTimer || e.pointerType === 'touch') && e.target.closest('.chat-row')) e.preventDefault();
     });
 
-    // Balonu sağa kaydırınca alıntıla. Dinleyiciler dokunulan öğede: hareket sırasında DOM'dan silinse de bitiş olayı gelir
+    // Satırın herhangi bir yerinden sağa ya da sola kaydırınca alıntıla. Dinleyiciler dokunulan öğede: hareket sırasında DOM'dan silinse de bitiş olayı gelir
     let endSwipe = null;
     listEl.addEventListener('touchstart', e => {
       endSwipe?.();
       if (!extras || selected.size || e.touches.length !== 1) return;
       const target = e.target;
-      const bubble = target.closest('.chat-bubble');
-      if (!bubble || target.closest('video')) return;
+      const row = target.closest('.chat-row');
+      if (!row || target.closest('video, .chat-picker')) return;
+      const bubble = row.querySelector('.chat-bubble');
       const { clientX, clientY } = e.touches[0];
       if (clientX < 24 || clientX > window.innerWidth - 24) return; // kenardan geri hareketi
-      const row = bubble.parentElement;
-      let locked = false;
+      let locked = 0; // kaydırma yönü: 1 sağ, -1 sol
       let ready = false;
       const move = ev => {
         if (longPressed || ev.touches.length > 1 || !row.isConnected) return end();
@@ -2043,12 +1958,14 @@
         if (!locked) {
           const dy = Math.abs(ev.touches[0].clientY - clientY);
           if (Math.abs(dx) < 10 && dy < 10) return;
-          if (!ev.cancelable || dx < dy * 1.5) return end(); // dikey, sola ya da liste zaten kayıyor
-          locked = true;
+          if (!ev.cancelable || Math.abs(dx) < dy * 1.5) return end(); // dikey ya da liste zaten kayıyor
+          locked = Math.sign(dx);
           row.classList.add('swiping');
+          row.classList.toggle('swipe-left', locked < 0);
         }
-        bubble.style.transform = `translateX(${Math.max(0, Math.min(dx, 72))}px)`;
-        if ((dx >= 56) !== ready) {
+        const pull = Math.max(0, Math.min(dx * locked, 72));
+        bubble.style.transform = `translateX(${pull * locked}px)`;
+        if ((pull >= 56) !== ready) {
           ready = !ready;
           row.classList.toggle('swipe-ready', ready);
           if (ready) navigator.vibrate?.(10);
@@ -2068,7 +1985,7 @@
         target.removeEventListener('touchend', finish);
         target.removeEventListener('touchcancel', finish);
         bubble.style.transform = '';
-        row.classList.remove('swiping', 'swipe-ready');
+        row.classList.remove('swiping', 'swipe-ready', 'swipe-left');
         endSwipe = null;
       };
       target.addEventListener('touchmove', move, { passive: true });
@@ -4146,6 +4063,10 @@
     socialConfirm,
     setStatusMsg,
     formatError,
-    loadContentFromServer
+    loadContentFromServer,
+    avatarHTML,
+    openSheet,
+    closeSocialModal,
+    resizeImage
   };
 })();
