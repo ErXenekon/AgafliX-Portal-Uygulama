@@ -93,8 +93,17 @@
 
   /* ==================== AVATAR ÇERÇEVELERİ ==================== */
 
-  // Resimler: assets/profil/<anahtar>.webp
+  // Resimler: assets/profil/<anahtar>.webp sabit, <anahtar>-hareketli.webp döngü
   const frameHTML = frame => `<span class="pf-sus pf-sus-${frame}" aria-hidden="true"><img src="assets/profil/${frame}.webp" alt="" /></span>`;
+  // Sabit resim hemen görünür, hareketlisi inince yerine geçer. İnmezse ya da cihaz hareketi azaltıyorsa sabit kalır
+  function animateFrame(wrap) {
+    const img = wrap.querySelector('.pf-sus img:not([data-moving])');
+    if (!img || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    img.dataset.moving = '';
+    const moving = new Image();
+    moving.src = img.src.replace('.webp', '-hareketli.webp');
+    moving.decode().then(() => { img.src = moving.src; }, () => {});
+  }
   // Seçim kutucuğu: gerçek sonuçtan alınmış küçük resim
   const thumb = (name, cls, w, h) => `<img class="${cls}" src="assets/profil/kucuk-${name}.webp" width="${w}" height="${h}" loading="lazy" alt="" />`;
 
@@ -153,6 +162,7 @@
   function paintCard(wrap, u) {
     const c1 = color(u.color1);
     paintColors(wrap, u);
+    animateFrame(wrap);
     stopEffect?.();
     stopEffect = null;
     const effect = pick(EFFECTS, u.effect);
