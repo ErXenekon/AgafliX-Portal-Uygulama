@@ -52,24 +52,32 @@ void main(){
   KONUM
   if(ic>ISIK_SON){ cikti=vec4(0.); return; }
   float n,s; kenar(p,n,s); F=-99.; top3=vec3(0.); float K=-99.;
-  float son=H*.66; // yan diller alt üçte birde biter
+  float son=H*.82; // yan diller kartın dibine yakın biter
   if(n>-2.){
     float yk=max(0.,-p.y), a=1.4+.115*yk;
     vec2 q=p;
     q.x+=(gur(vec2(p.x*.026,p.y*.028+t*1.4))-.5)*a*3.+(gur(vec2(p.x*.08+9.,p.y*.07+t*2.8))-.5)*a;
     q.y+=(gur(vec2(p.x*.03+40.,p.y*.03+t*1.2))-.5)*a*2.;
-    // Üst: her dil kartın çizgisinden doğar
-    if(p.y<64.) for(int k=0;k<3;k++){
-      float ad=k==0?64.:k==1?27.:15., c0=floor(q.x/ad);
-      for(float i=-2.;i<=2.;i++){
-        float c=c0+i, id=c*7.3+float(k)*91.; float T=1.7+1.5*h1(id), z=t/T+h1(id+5.);
-        float ph=fract(z), r=id+mod(floor(z),89.)*17.1;
-        float yer=(c+.5+(h1(r)-.5)*.9)*ad; if(yer<1.||yer>W-1.) continue;
-        float kume=.55+1.25*pow(gur(vec2(yer*.013+3.,t*.22)),1.3);
-        float can=smoothstep(0.,.34,ph)*(1.-smoothstep(.8,1.,ph));
-        float boy=(k==0?112.:k==1?50.:26.)*(.55+.7*h1(r+2.))*kume*(.3+.7*can)+8.; boy=88.*(1.-exp(-boy/88.)); float kos=smoothstep(64.,8.,min(yer,W-yer)); boy*=1.-.35*kos; float en=(k==0?36.:k==1?15.:9.)*(.65+.6*h1(r+3.))*(.45+.55*can)*mix(.5,1.,smoothstep(4.,46.,min(yer,W-yer)));
-        float kalk=smoothstep(.62,1.,ph)*boy*(k==0?.3:.15), yon=h1(r+4.)>.45?1.:-1.; if(kos>.15) yon=yer<W*.5?1.:-1.;
-        ekle(dil(vec2(q.x-yer,kok(yer)-q.y-kalk+3.),boy,en,yon*(.05+.28*h1(r+6.)),yon*(.12+.42*h1(r+7.))),k==0?9.:4.);
+    // Üst: diller köşelerden ortaya doğru akar, akarken büyür ve söner; iki akım ortada iç içe geçer
+    if(p.y<64.) for(int yy=0;yy<2;yy++){
+      float ay=yy==0?1.:-1., u=yy==0?q.x:W-q.x; if(u>W*.5+70.) continue;
+      for(int k=0;k<3;k++){
+        float ad=k==0?58.:k==1?27.:15., ak=t*(k==0?22.:k==1?31.:40.), c0=floor((u-ak)/ad);
+        for(float i=-2.;i<=2.;i++){
+          float c=c0+i, id=mod(c,97.)*7.3+float(k)*91.+float(yy)*431.; float T=1.9+1.5*h1(id), z=t/T+h1(id+5.);
+          float ph=fract(z);
+          float yu=(c+.5+(h1(id+9.)-.5)*.8)*ad+ak; if(yu<1.||yu>W*.5+34.) continue;
+          float yer=yy==0?yu:W-yu;
+          float kume=.6+1.15*pow(gur(vec2(yer*.013+3.,t*.22)),1.3);
+          float can=smoothstep(0.,.34,ph)*(1.-smoothstep(.8,1.,ph)), kos=smoothstep(64.,8.,yu);
+          float uc=smoothstep(1.,20.,yu)*smoothstep(W*.5+34.,W*.5-22.,yu); // köşede doğar, ortayı geçince söner
+          float cirp=1.+.13*sin(t*(4.+5.*h1(id+7.))+id*2.1);
+          float boy=((k==0?126.:k==1?58.:28.)*(.55+.7*h1(id+2.))*kume*(.42+.58*can)*cirp+8.)*(.25+.75*uc); boy=88.*(1.-exp(-boy/88.)); boy*=1.-.22*kos;
+          float en=(k==0?33.:k==1?14.5:9.)*(.65+.6*h1(id+3.))*(.55+.45*can)*mix(.45,1.,uc);
+          float kalk=smoothstep(.45,.8,ph)*smoothstep(1.,.8,ph)*boy*(k==0?.26:.13), yon=mix(-ay,h1(id+4.)>.35?-ay:ay,step(kos,.15));
+          // Akıntının tersine yatar, ucu sallanır
+          ekle(dil(vec2(q.x-yer,kok(yer)-q.y-kalk+3.),boy,en,yon*(.05+.26*h1(id+6.)),yon*(.14+.42*h1(id+8.))+.17*sin(t*5.+id*1.7)),k==0?9.:4.);
+        }
       }
     }
     F-=max(0.,p.y-4.)*.12*max(0.,-min(p.x,W-p.x));
@@ -77,23 +85,23 @@ void main(){
     if(p.y>-60.&&p.y<son){
       float sol=step(p.x,W*.5), x=sol>.5?-p.x:p.x-W; x+=(gur(vec2(p.y*.05+t*2.2,sol*9.))-.5)*3.;
       for(int k=0;k<2;k++){
-        float ad=k==0?44.:29., c0=floor(p.y/ad);
+        float ad=k==0?38.:23., ak=t*(k==0?34.:48.), c0=floor((p.y+ak)/ad);
         for(float i=-1.;i<=3.;i++){
-          float c=c0+i, id=c*5.7+sol*211.+float(k)*57.+500.; float T=1.2+.9*h1(id), z=t/T+h1(id+5.);
-          float ph=fract(z), r=id+mod(floor(z),83.)*13.3;
-          float y1=(c+.5+(h1(r)-.5)*.8)*ad, y0=y1-ph*9., g=1.-y1/son; if(y1<17.||g<=0.) continue;
-          if(h1(r+1.)>.35+.75*g) continue;
+          float c=c0+i, id=mod(c,97.)*5.7+sol*211.+float(k)*57.+500.; float T=1.2+.9*h1(id), z=t/T+h1(id+5.);
+          float ph=fract(z);
+          float y1=(c+.5+(h1(id+9.)-.5)*.8)*ad-ak, y0=y1, g=1.-y1/son; if(y1<17.||g<=0.) continue;
+          float var=smoothstep(0.,.14,.5+.8*g-h1(id+1.)); if(var<=0.) continue;
           float can=smoothstep(0.,.3,ph)*(1.-smoothstep(.7,1.,ph));
-          float boy=(k==0?78.:40.)*(.5+.75*h1(r+2.))*(.32+.68*g); if(boy<15.) continue; boy*=.35+.65*can; float en=(k==0?11.5:7.)*(.7+.5*h1(r+3.))*(.5+.5*g)*(.4+.6*can);
+          float boy=(k==0?90.:46.)*(.5+.75*h1(id+2.))*(.32+.68*g); boy*=var*smoothstep(9.,20.,boy); if(boy<2.) continue; boy*=(.45+.55*can)*(1.+.12*sin(t*(4.+5.*h1(id+7.))+id*2.1))*smoothstep(15.,44.,y1); float en=(k==0?13.5:8.)*(.7+.5*h1(id+3.))*(.5+.5*g)*(.4+.6*can);
           float sv=(y0-p.y)/boy, as=max(max(0.,sv-1.),-sv)*boy; if(as>12.) continue; sv=clamp(sv,0.,1.);
           // Dibi kenara boydan boya yapışık; yalnız son üçte biri ayrılıp yukarı kıvrılır
-          float ay=max(0.,sv-.38)/.62, iy=(6.+7.*h1(r+4.))*pow(ay,1.35)-.5;
-          float w=en*(sv<.3?smoothstep(-.02,.3,sv):pow((1.-sv)/.7,1.05+.6*h1(r+7.))), d=min(x-iy+1.5,iy+w-x)-as;
+          float ay=max(0.,sv-.38)/.62, iy=(6.+7.*h1(id+4.)+2.5*sin(t*5.+id*1.7))*pow(ay,1.35)-.5;
+          float w=en*(sv<.3?smoothstep(-.02,.3,sv):pow((1.-sv)/.7,1.05+.6*h1(id+17.))), d=min(x-iy+1.5,iy+w-x)-as;
           ekle(vec3(d,sv*1.02,clamp(1.05-(x-iy)/(w+.01),0.,1.)*.98),1.2);
         }
       }
     }
-    if(p.y>0.&&p.y<son){ float x=n, g=1.-p.y/son, k=smoothstep(0.,22.,p.y)*(.4+1.5*gur(vec2(p.y*.045+t*1.5,step(p.x,W*.5)*9.)))*smoothstep(0.,.3,g); ekle(vec3(k-x,.2,.9),1.); }
+    if(p.y>0.&&p.y<son){ float x=n, g=1.-p.y/son, k=smoothstep(0.,22.,p.y)*(.4+1.5*gur(vec2(p.y*.045+t*1.5,step(p.x,W*.5)*9.)))*smoothstep(0.,.3,g); float so=smoothstep(.02,.42,g); k+=1.5*so*gur(vec2(p.y*.09+t*3.1,step(p.x,W*.5)*5.+30.))-2.2*(1.-so); ekle(vec3(k-x,mix(.55,.05,so*so),.95),1.); }
     F+=(gur(vec2(p.x*.17,p.y*.08+t*4.))-.5)*mix(1.,2.4,smoothstep(0.,-12.,p.y));
     float tepe=max(0.,-p.y-58.-10.*gur(vec2(p.x*.05,t))); F-=tepe*tepe*.05;
     F-=max(0.,max(-p.x,p.x-W)-14.5)*1.6; // tuval sınırına değmeden söner
@@ -101,8 +109,8 @@ void main(){
       float z=t*(.42+.4*h1(i+300.))+h1(i+310.), ph=fract(z), r=i*5.3+mod(floor(z),83.)*3.1+400.;
       float bas=h1(r)*W, ac=(h1(r+1.)-.5)*2.4+ph*(h1(r+2.)-.5)*3.;
       vec2 e=vec2(p.x-bas-sin(t*2.+i)*7.*ph,-p.y-16.-38.*h1(r+3.)-ph*34.); e=mat2(cos(ac),-sin(ac),sin(ac),cos(ac))*e;
-      float b=(6.+13.*h1(r+4.)*h1(r+4.))*smoothstep(0.,.15,ph)*(1.-ph*ph)+.01;
-      K=max(K,kivilcim(e,b,b*.2,(h1(r+5.)-.5)*1.3));
+      float b=(8.+15.*h1(r+4.)*h1(r+4.))*smoothstep(0.,.15,ph)*(1.-ph*ph)+.01;
+      K=max(K,kivilcim(e,b,b*.25,(h1(r+5.)-.5)*1.3));
     }
   }
   float ka=.6/uOlcek+.25, kart=smoothstep(-.3,.5,n); // kartın içine hiç girmez
