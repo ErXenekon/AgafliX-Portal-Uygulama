@@ -79,9 +79,7 @@
       .replace(/\r?\n/g, '<br>');
   }
 
-  /* ==================== EFEKTLER (canvas) ==================== */
-
-  const rnd = n => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+  /* ==================== RENK ==================== */
 
   function hue(hex, fallback) {
     if (!color(hex)) return fallback;
@@ -93,307 +91,12 @@
     return Math.round((h * 60 + 360) % 360);
   }
 
-  // Kartın sol yarısının kenarı: aşağıdan yukarı, köşeden üst ortaya. u: kenar boyunca uzaklık
-  function edge(u, W, side, r) {
-    if (u < side) return { x: 0, y: r + side - u, nx: -1, ny: 0 };
-    const arc = r * Math.PI / 2;
-    if (u < side + arc) {
-      const a = (u - side) / r;
-      return { x: r - r * Math.cos(a), y: r - r * Math.sin(a), nx: -Math.cos(a), ny: -Math.sin(a) };
-    }
-    return { x: r + u - side - arc, y: 0, nx: 0, ny: -1 };
-  }
+  /* ==================== AVATAR ÇERÇEVELERİ ==================== */
 
-  // Sivri, kıvrımlı alev dilleri: her katman kenar boyunca tek, kapalı bir şekil
-  function flameLayer(ctx, t, W, H, L) {
-    const r = 18;
-    const side = H * 0.9 - r;
-    const total = side + r * Math.PI / 2 + W / 2 - r;
-    const at = (u, out) => {
-      const p = edge(Math.max(0, Math.min(total, u)), W, side, r);
-      return { x: p.x + p.nx * out, y: p.y + p.ny * out, nx: p.nx, ny: p.ny };
-    };
-    // Dil genişlikleri eşit değil: düzen 23 dilde bir yinelenir ve kenar boyunca akar
-    const widths = Array.from({ length: 23 }, (_, i) => L.step * (0.45 + 1.35 * rnd(i + L.seed) ** 1.5));
-    const period = widths.reduce((sum, w) => sum + w, 0);
-    ctx.beginPath();
-    const foot = at(0, -2);
-    ctx.moveTo(foot.x, foot.y);
-    let u = ((t * L.speed) % period) - period;
-    for (let k = 0; u < total; u += widths[k % 23], k++) {
-      const w = widths[k % 23];
-      if (u + w <= 0) continue;
-      const id = (k % 23) + L.seed;
-      const mid = at(u + w / 2, 0);
-      const depth = Math.max(0, Math.min(1, (mid.y - r) / side)); // 0 üstte, 1 en altta
-      const grow = (1 - depth) ** 1.3; // yanlarda aşağı indikçe incelir
-      const puff = mid.y < 55 ? 1 + 0.5 * Math.max(0, 1 - mid.x / 75) : 1; // üst köşelerde kabarır
-      const flick = 0.34 + 0.95 * rnd(id + 3) ** 2 + 0.2 * Math.sin(t * (4 + 5 * rnd(id + 7)) + id * 2.1);
-      const len = Math.min(60, (5 + 68 * grow) * Math.max(0.2, flick) * puff) * L.len;
-      const rim = L.rim * grow * puff * (0.3 + 1.1 * rnd(id + 31));
-      const a = at(u, rim);
-      const b = at(u + w, rim);
-      // Uç dışa bakar, ateş gibi yukarı kıvrılır; her dilin eğimi ayrı
-      let dx = mid.nx * 0.8 + (rnd(id + 11) - 0.5) * 0.8;
-      let dy = mid.ny * 0.8 - 0.75;
-      const norm = Math.hypot(dx, dy);
-      dx /= norm;
-      dy /= norm;
-      const curl = rnd(id + 13) > 0.62 ? (rnd(id + 19) > 0.5 ? 0.55 : -0.55) : (rnd(id + 17) - 0.5) * 0.25;
-      const sway = (curl + Math.sin(t * 5 + id * 1.7) * 0.18) * len;
-      // Uç tuvalin yan sınırında kesilmesin
-      const tx = Math.max(-17, mid.x + dx * len - dy * sway * 0.8);
-      const ty = mid.y + dy * len + dx * sway * 0.8;
-      ctx.lineTo(a.x, a.y);
-      ctx.bezierCurveTo(a.x + a.nx * len * 0.35, a.y + a.ny * len * 0.35,
-        Math.max(-18, tx - dx * len * 0.55 + dy * sway), ty - dy * len * 0.55 - dx * sway, tx, ty);
-      ctx.bezierCurveTo(Math.max(-18, tx - dx * len * 0.34 + dy * sway * 0.3), ty - dy * len * 0.34 - dx * sway * 0.3,
-        b.x + b.nx * len * 0.12, b.y + b.ny * len * 0.12, b.x, b.y);
-    }
-    for (let v = total; v > 0; v -= 12) {
-      const p = at(v, -(1 + L.inner) * Math.min(1, v / side));
-      ctx.lineTo(p.x, p.y);
-    }
-    ctx.closePath();
-  }
-
-  // Ana alevden kopup yükselen, kıvrılan alev parçası
-  function wisp(ctx, x, y, s, bend, fill) {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.moveTo(x + bend * s, y - s * 3);
-    ctx.bezierCurveTo(x + s * 0.2, y - s * 1.6, x + s * 1.3, y - s * 0.4, x + s * 0.5, y + s * 0.6);
-    ctx.bezierCurveTo(x - s * 0.4, y + s * 1.3, x - s * 1.2, y, x - s * 0.5, y - s);
-    ctx.bezierCurveTo(x - s * 0.1, y - s * 1.6, x - bend * s * 0.3, y - s * 2, x + bend * s, y - s * 3);
-    ctx.fill();
-  }
-
-  function drawFlames(ctx, t, W, H, h) {
-    const layers = [
-      { len: 1, rim: 4.5, inner: 2, step: 31, speed: 34, seed: 0, fill: `hsl(${h} 95% 47%)`, glow: `hsl(${h} 100% 55% / 0.22)` },
-      { len: 0.66, rim: 2.6, inner: 1, step: 25, speed: 46, seed: 71, fill: `hsl(${h} 100% 68%)` },
-      { len: 0.34, rim: 0.8, inner: 0, step: 19, speed: 58, seed: 143, fill: `hsl(${h} 100% 93%)` }
-    ];
-    layers.forEach(L => {
-      [false, true].forEach(mirror => {
-        ctx.save();
-        if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
-        flameLayer(ctx, t, W, H, mirror ? { ...L, seed: L.seed + 500 } : L);
-        if (L.glow) {
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = L.glow;
-          ctx.lineWidth = 9;
-          ctx.stroke();
-        }
-        ctx.fillStyle = L.fill;
-        ctx.fill();
-        ctx.restore();
-      });
-    });
-    // Kopan alev parçaları: köşelerde daha sık
-    for (let i = 0; i < 11; i++) {
-      const life = (t * (0.45 + rnd(i) * 0.55) + rnd(i + 9)) % 1;
-      const spot = i < 4 ? (i % 2 ? 6 + rnd(i) * 34 : W - 6 - rnd(i) * 34) : 20 + rnd(i + 3) * (W - 40);
-      const x = spot + Math.sin(t * 3 + i * 2) * 8 * life;
-      const y = -14 - rnd(i + 5) * 14 - life * 30;
-      const size = (1 - life) * (2.5 + rnd(i + 2) * 5);
-      const bend = Math.sin(t * 4 + i) * 1.3;
-      wisp(ctx, x, y, size, bend, `hsl(${h} 95% 52%)`);
-      wisp(ctx, x, y, size * 0.5, bend, `hsl(${h} 100% 84%)`);
-    }
-  }
-
-  // Çevre üzerinde 0..1 konumundaki nokta (saat yönünde, sol üstten)
-  function around(p, W, H) {
-    let d = (((p % 1) + 1) % 1) * 2 * (W + H);
-    if (d < W) return { x: d, y: 0, nx: 0, ny: -1 };
-    d -= W;
-    if (d < H) return { x: W, y: d, nx: 1, ny: 0 };
-    d -= H;
-    if (d < W) return { x: W - d, y: H, nx: 0, ny: 1 };
-    return { x: 0, y: H - (d - W), nx: -1, ny: 0 };
-  }
-
-  function glowStroke(ctx, h, path, width = 1.6) {
-    [[width * 6, `hsl(${h} 100% 55% / 0.18)`], [width * 2.6, `hsl(${h} 100% 62% / 0.6)`], [width, `hsl(${h} 100% 92%)`]].forEach(([w, s]) => {
-      ctx.lineWidth = w;
-      ctx.strokeStyle = s;
-      ctx.stroke(path);
-    });
-  }
-
-  const DRAW = {
-    alev: (ctx, t, W, H, c1) => drawFlames(ctx, t, W, H, hue(c1, 328)),
-    elektrik(ctx, t, W, H, c1) {
-      const h = hue(c1, 205);
-      const tick = Math.floor(t * 12);
-      ctx.lineJoin = 'round';
-      for (let b = 0; b < 5; b++) {
-        const path = new Path2D();
-        const start = b / 5 + t * 0.07 * (b % 2 ? -1 : 1);
-        for (let i = 0; i <= 14; i++) {
-          const p = around(start + i * 0.009, W, H);
-          const j = (rnd(tick * 31 + b * 17 + i) - 0.4) * 15;
-          path[i ? 'lineTo' : 'moveTo'](p.x + p.nx * j, p.y + p.ny * j);
-          if (i === 7 && rnd(tick + b) > 0.5) {
-            const k = 9 + rnd(tick + b * 3) * 12;
-            path.lineTo(p.x + p.nx * k + 6, p.y + p.ny * k - 7);
-            path.moveTo(p.x + p.nx * j, p.y + p.ny * j);
-          }
-        }
-        glowStroke(ctx, h, path, 1.3);
-      }
-    },
-    kar(ctx, t, W, H) {
-      ctx.fillStyle = '#fff';
-      for (let i = 0; i < 60; i++) {
-        const y = ((rnd(i) * (H + 60) + t * (16 + rnd(i + 1) * 26)) % (H + 60)) - 50;
-        const x = rnd(i + 2) * (W + 24) - 12 + Math.sin(t + i) * 9;
-        ctx.globalAlpha = 0.4 + rnd(i + 3) * 0.55;
-        ctx.beginPath();
-        ctx.arc(x, y, 1 + rnd(i + 4) * 2.4, 0, 7);
-        ctx.fill();
-      }
-      // Üst kenarda biriken kar
-      ctx.globalAlpha = 0.92;
-      ctx.beginPath();
-      ctx.moveTo(8, 3);
-      for (let x = 8; x < W - 16; x += 22) ctx.quadraticCurveTo(x + 11, -5 - rnd(x) * 9, x + 22, 0);
-      ctx.lineTo(W - 8, 3);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    },
-    yildiz(ctx, t, W, H, c1) {
-      const h = hue(c1, 48);
-      for (let i = 0; i < 30; i++) {
-        const p = around(rnd(i), W, H);
-        const out = rnd(i + 5) * 28 - 9;
-        const x = p.x + p.nx * out;
-        const y = p.y + p.ny * out * 1.6;
-        const k = Math.max(0, Math.sin(t * (1.2 + rnd(i + 1) * 2) + rnd(i + 2) * 7));
-        const s = (3 + rnd(i + 3) * 7) * k;
-        ctx.fillStyle = i % 3 ? `hsl(${h} 100% 72%)` : '#fff';
-        ctx.beginPath();
-        ctx.moveTo(x, y - s);
-        ctx.quadraticCurveTo(x, y, x + s, y);
-        ctx.quadraticCurveTo(x, y, x, y + s);
-        ctx.quadraticCurveTo(x, y, x - s, y);
-        ctx.quadraticCurveTo(x, y, x, y - s);
-        ctx.fill();
-      }
-      const shot = (t * 0.35) % 1;
-      const sx = W * (0.1 + shot * 0.8);
-      const sy = -50 + shot * 45;
-      const tail = ctx.createLinearGradient(sx - 40, sy - 22, sx, sy);
-      tail.addColorStop(0, 'transparent');
-      tail.addColorStop(1, '#fff');
-      ctx.strokeStyle = tail;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(sx - 40, sy - 22);
-      ctx.lineTo(sx, sy);
-      ctx.stroke();
-    },
-    sakura(ctx, t, W, H) {
-      for (let i = 0; i < 30; i++) {
-        const y = ((rnd(i) * (H + 60) + t * (20 + rnd(i + 1) * 22)) % (H + 60)) - 50;
-        // Yapraklar kenarlara yakın düşer, yazıyı kapatmaz
-        const lane = rnd(i + 2) < 0.5 ? rnd(i + 3) * 0.16 : 1 - rnd(i + 3) * 0.16;
-        const x = (y < 40 ? rnd(i + 3) : lane) * W + Math.sin(t * 1.3 + i) * 14;
-        const s = 4 + rnd(i + 4) * 4;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(t * (rnd(i + 5) - 0.5) * 3 + i);
-        ctx.scale(1, 0.55 + 0.45 * Math.abs(Math.sin(t * 2 + i)));
-        ctx.fillStyle = `hsl(${338 + rnd(i + 6) * 14} 90% ${74 + rnd(i + 7) * 14}%)`;
-        ctx.beginPath();
-        ctx.moveTo(0, s);
-        ctx.bezierCurveTo(-s * 1.4, 0, -s * 0.7, -s * 1.2, -s * 0.2, -s * 0.8);
-        ctx.lineTo(0, -s * 0.5);
-        ctx.lineTo(s * 0.2, -s * 0.8);
-        ctx.bezierCurveTo(s * 0.7, -s * 1.2, s * 1.4, 0, 0, s);
-        ctx.fill();
-        ctx.restore();
-      }
-    },
-    neon(ctx, t, W, H, c1) {
-      const h = hue(c1, 285);
-      const rect = new Path2D();
-      rect.roundRect(-3, -3, W + 6, H + 6, 21);
-      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(t * 3);
-      glowStroke(ctx, h, rect, 2);
-      ctx.globalAlpha = 1;
-      const len = 2 * (W + H);
-      ctx.setLineDash([70, len / 2 - 70]);
-      ctx.lineDashOffset = -t * 160;
-      glowStroke(ctx, (h + 140) % 360, rect, 3);
-      ctx.setLineDash([]);
-    }
-  };
-
-  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  // Kart DOM'dan çıkınca döngü biter; sekme gizliyken rAF zaten durur
-  function runEffect(canvas, card, effect, c1) {
-    const draw = DRAW[effect];
-    if (!draw) return;
-    const ctx = canvas.getContext('2d');
-    const still = reduced();
-    let last = 0;
-    let size = '';
-    const frame = now => {
-      if (!canvas.isConnected) return;
-      const W = card.offsetWidth;
-      const H = card.offsetHeight;
-      const changed = size !== `${W}x${H}`;
-      if (W && (changed || (!still && now - last >= 32))) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        if (changed) {
-          size = `${W}x${H}`;
-          canvas.width = (W + 40) * dpr;
-          canvas.height = (H + 70) * dpr;
-          canvas.style.width = `${W + 40}px`;
-          canvas.style.height = `${H + 70}px`;
-        }
-        last = now;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, W + 40, H + 70);
-        ctx.translate(20, 60); // canvas CSS'te kartın 20px solundan, 60px üstünden başlar
-        draw(ctx, still ? 3 : now / 1000, W, H, c1);
-      }
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-  }
-
-  /* ==================== AVATAR ÇERÇEVELERİ (SVG) ==================== */
-
-  // viewBox 140x140, avatar merkezde 50 yarıçaplı
-  const ring = (n, fn) => Array.from({ length: n }, (_, i) => fn(i * 360 / n, i)).join('');
-  const turn = (a, inner) => `<g transform="rotate(${a} 70 70)">${inner}</g>`;
-  const circle = (r, stroke, width, extra = '') => `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${stroke}" stroke-width="${width}" ${extra}/>`;
-  const skull = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})"><path d="M0-10C7-10 10-5 10 0c0 3-2 5-4 6v4H-6V6c-2-1-4-3-4-6 0-5 3-10 10-10z" fill="#f4efe6" stroke="#1a1014" stroke-width="1.5"/><circle cx="-4" r="2.8" fill="#1a1014"/><circle cx="4" r="2.8" fill="#1a1014"/><path d="m0 3-1.500 3h3zM-2 10V7M2 10V7" fill="#1a1014" stroke="#1a1014"/></g>`;
-
-  const FRAME_ART = {
-    alev: () => `<g class="pf-flicker">${ring(14, (a, i) => turn(a, `<path d="M60 22C56 13 66 10 ${i % 2 ? 74 : 70} ${i % 2 ? 2 : 6}C69 12 80 13 80 23Z" fill="var(--pf-hot)"/>`))}</g>
-      <g class="pf-flicker pf-late">${ring(14, a => turn(a + 13, '<path d="M64 21C63 15 70 14 72 8C72 15 77 16 76 22Z" fill="var(--pf-soft)"/>'))}</g>
-      ${circle(51, 'var(--pf-hot)', 4)}${circle(50, '#fff', 1.2)}`,
-    kafatasi: () => `<g class="pf-flicker">${ring(10, a => turn(a + 18, '<path d="M62 20C55 12 68 11 66 3C74 10 83 12 78 21Z" fill="var(--pf-hot)"/>'))}</g>
-      ${circle(53, '#1a1014', 8)}${circle(57, 'var(--pf-soft)', 1.5, 'stroke-dasharray="3 5"')}${circle(50, 'var(--pf-hot)', 2)}
-      ${skull(70, 122, 1.25)}${skull(24, 39, 0.75)}${skull(116, 39, 0.75)}`,
-    neon: () => `${circle(56, 'var(--pf-hot)', 9, 'opacity=".25"')}<g class="pf-spin">${circle(56, 'var(--pf-soft)', 3, 'stroke-dasharray="90 26 40 20" stroke-linecap="round"')}</g>
-      <g class="pf-spin pf-back">${circle(63, '#4de8ff', 2, 'stroke-dasharray="20 79" stroke-linecap="round"')}</g>${circle(51, '#fff', 1.5)}`,
-    buz: () => `${ring(18, (a, i) => turn(a, `<path d="M65 20 ${i % 3 ? 70 : 69} ${i % 3 ? 9 : 1} 76 20 70 23Z" fill="${i % 2 ? '#bfeaff' : '#6fc6f5'}" stroke="#fff" stroke-width=".7"/>`))}
-      ${circle(52, '#9fdcff', 5)}${circle(50, '#fff', 1.5)}<g class="pf-twinkle" fill="#fff"><path d="m24 26 2 6 6 2-6 2-2 6-2-6-6-2 6-2zM112 98l1.500 4.500 4.500 1.500-4.500 1.500-1.500 4.500-1.500-4.500-4.500-1.500 4.500-1.500z"/></g>`,
-    tac: () => `${circle(53, '#c8941c', 7)}${circle(53, '#ffe58a', 2)}${circle(58, '#c8941c', 1.5, 'stroke-dasharray="1 7" stroke-linecap="round"')}
-      <path d="M45 25 40 2l15 11L70 0l15 13 15-11-5 23q-25-9-50 0z" fill="#f4c33d" stroke="#8a610c" stroke-width="1.5" stroke-linejoin="round"/>
-      <path d="M47 21q23-8 46 0" fill="none" stroke="#fff3b8" stroke-width="2"/>
-      <g class="pf-twinkle"><circle cx="70" cy="13" r="3.500" fill="#e8365d"/><circle cx="54" cy="18" r="2.200" fill="#4db8ff"/><circle cx="86" cy="18" r="2.200" fill="#4db8ff"/></g>`,
-    simsek: () => `${circle(52, '#3aa8ff', 3)}<g class="pf-zap">${ring(8, a => turn(a, '<path d="m58 20 9-7-1 6 12-12-6 11 9-1-9 6" fill="none" stroke="#ffe44d" stroke-width="2.500" stroke-linejoin="round"/>'))}</g>
-      <g class="pf-zap pf-late">${ring(8, a => turn(a + 22, '<path d="m62 17 6-6 1 5 8-5-5 9" fill="none" stroke="#bfe4ff" stroke-width="1.800"/>'))}</g>${circle(50, '#fff', 1.2)}`
-  };
-
-  const frameSVG = frame => `<svg class="pf-frame" viewBox="0 0 140 140" aria-hidden="true">${FRAME_ART[frame]()}</svg>`;
+  // Resimler: assets/profil/<anahtar>.webp
+  const frameHTML = frame => `<span class="pf-sus pf-sus-${frame}" aria-hidden="true"><img src="assets/profil/${frame}.webp" alt="" /></span>`;
+  // Seçim kutucuğu: gerçek sonuçtan alınmış küçük resim
+  const thumb = (name, cls, w, h) => `<img class="${cls}" src="assets/profil/kucuk-${name}.webp" width="${w}" height="${h}" loading="lazy" alt="" />`;
 
   /* ==================== KART ==================== */
 
@@ -401,7 +104,7 @@
 
   // Kartın tek kaynağı: hem profil penceresi hem düzenleyici önizlemesi
   function cardHTML(u, { avatarSrc, bannerSrc, actions = '', extra = '' }) {
-    const frame = pick(FRAME_ART, u.frame);
+    const frame = pick(FRAMES, u.frame);
     const style = pick(NAME_STYLES, u.nameStyle);
     loadFont(style);
     const name = String(u.name || 'Üye');
@@ -415,7 +118,7 @@
       <div class="pf-head">
         <div class="pf-avatar">
           ${avatarSrc ? `<img class="avatar" src="${avatarSrc}" alt="" />` : avatarHTML({ name })}
-          ${frame ? frameSVG(frame) : ''}
+          ${frame ? frameHTML(frame) : ''}
         </div>
         ${status ? `<p class="pf-status">${escapeHTML(status)}</p>` : ''}
       </div>
@@ -437,23 +140,25 @@
     const h = hue(u.color1, 328);
     el.style.setProperty('--pf-c1', color(u.color1) || '#3a3320');
     el.style.setProperty('--pf-c2', color(u.color2) || '#101014');
+    // Renk seçilmemişse çerçeve kendi renginde kalır
+    el.style.setProperty('--pf-ton', hue(u.color1, ''));
     el.style.setProperty('--pf-hot', `hsl(${h} 95% 52%)`);
     el.style.setProperty('--pf-soft', `hsl(${h} 100% 76%)`);
   }
+
+  const HUES = { alev: 16, elektrik: 205, yildiz: 48, neon: 285 }; // tema rengi seçilmemişse
+  let stopEffect;
 
   // Tema renkleri ve efekt sarmalayıcıya yazılır
   function paintCard(wrap, u) {
     const c1 = color(u.color1);
     paintColors(wrap, u);
-    wrap.querySelector('canvas')?.remove();
-    const effect = pick(DRAW, u.effect);
+    stopEffect?.();
+    stopEffect = null;
+    const effect = pick(EFFECTS, u.effect);
     wrap.classList.toggle('has-fx', Boolean(effect));
     if (!effect) return;
-    const canvas = document.createElement('canvas');
-    canvas.className = 'pf-fx';
-    canvas.setAttribute('aria-hidden', 'true');
-    wrap.appendChild(canvas);
-    runEffect(canvas, wrap.querySelector('.pf-card'), effect, c1);
+    stopEffect = window.ProfilFx.baslat(wrap, effect, hue(c1, HUES[effect] ?? 328)); // efektler js/profile-fx.js içinde
   }
 
   const srcOf = (u, field) => (u[field] ? fileURL(u, u[field]) : '');
@@ -603,7 +308,7 @@
     const draft = {
       ...u,
       color1: color(u.color1), color2: color(u.color2),
-      frame: pick(FRAME_ART, u.frame), effect: pick(DRAW, u.effect), nameStyle: pick(NAME_STYLES, u.nameStyle),
+      frame: pick(FRAMES, u.frame), effect: pick(EFFECTS, u.effect), nameStyle: pick(NAME_STYLES, u.nameStyle),
       links: cleanLinks(u.links).map(l => l.href)
     };
     const files = {}; // avatar/banner: yok = dokunma, null = kaldır, File = yükle
@@ -631,8 +336,8 @@
           ${group('Tema renkleri', `<div class="pf-row"><label class="pf-color">Üst<input type="color" name="color1" value="${draft.color1 || '#3a3320'}" /></label>
             <label class="pf-color">Alt<input type="color" name="color2" value="${draft.color2 || '#101014'}" /></label>
             <button type="button" class="btn btn-secondary" data-reset>Varsayılan</button></div>`)}
-          ${group('Avatar çerçevesi', tiles('frame', { '': 'Yok', ...FRAMES }, k => `<span class="pf-mini-avatar">${k ? frameSVG(k) : ''}</span>`))}
-          ${group('Profil efekti', tiles('effect', { '': 'Yok', ...EFFECTS }, k => `<canvas class="pf-mini-fx" width="160" height="128" data-fx="${k}" aria-hidden="true"></canvas>`))}
+          ${group('Avatar çerçevesi', tiles('frame', { '': 'Yok', ...FRAMES }, k => (k ? thumb(`cerceve-${k}`, 'pf-mini-frame', 58, 58) : '<span class="pf-mini-avatar"></span>')))}
+          ${group('Profil efekti', tiles('effect', { '': 'Yok', ...EFFECTS }, k => (k ? thumb(`efekt-${k}`, 'pf-mini-fx', 76, 58) : '<span class="pf-mini-fx"></span>')))}
           ${group(`Bağlantılar (en çok ${LINK_MAX})`, `<ul class="pf-link-list"></ul><div class="pf-row">
             <input type="url" name="link" maxlength="200" placeholder="https://..." aria-label="Bağlantı adresi" />
             <button type="button" class="btn btn-secondary" data-add>Ekle</button></div>`)}` : ''}
@@ -666,17 +371,6 @@
       ['avatar', 'banner'].forEach(f => root.querySelector(`[data-remove="${f}"]`)?.toggleAttribute('disabled', !src[f]));
     };
 
-    const paintEffectTiles = () => root.querySelectorAll('[data-fx]').forEach(canvas => {
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, 160, 128);
-      ctx.save();
-      ctx.translate(32, 50);
-      ctx.fillStyle = '#2a2a34';
-      ctx.fillRect(0, 0, 96, 76);
-      DRAW[canvas.dataset.fx]?.(ctx, 3, 96, 76, draft.color1);
-      ctx.restore();
-    });
-
     const paintLinks = () => {
       if (!linkList) return;
       linkList.innerHTML = cleanLinks(draft.links).map((l, i) => `<li>${SITES[l.site][1]}<span>${escapeHTML(l.href)}</span>
@@ -699,17 +393,13 @@
       return false;
     };
 
-    paintEffectTiles();
     paintLinks();
     preview();
 
     form.addEventListener('input', e => {
       const t = e.target;
       if (t === linkInput || t.type === 'file') return;
-      if (t.type === 'color') {
-        draft[t.name] = t.value;
-        paintEffectTiles();
-      }
+      if (t.type === 'color') draft[t.name] = t.value;
       preview();
     });
 
@@ -734,7 +424,6 @@
         draft.color1 = draft.color2 = '';
         form.elements.color1.value = '#3a3320';
         form.elements.color2.value = '#101014';
-        paintEffectTiles();
       } else if (btn.dataset.unlink) {
         draft.links.splice(Number(btn.dataset.unlink), 1);
         paintLinks();
