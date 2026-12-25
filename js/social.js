@@ -1958,7 +1958,7 @@
         if (!locked) {
           const dy = Math.abs(ev.touches[0].clientY - clientY);
           if (Math.abs(dx) < 10 && dy < 10) return;
-          if (!ev.cancelable || Math.abs(dx) < dy * 1.5) return end(); // dikey ya da liste zaten kayıyor
+          if (Math.abs(dx) < dy * 1.5) return end(); // dikey: liste kayar (cancelable'a bakma, pasif dinleyicide hep false)
           locked = Math.sign(dx);
           row.classList.add('swiping');
           row.classList.toggle('swipe-left', locked < 0);
