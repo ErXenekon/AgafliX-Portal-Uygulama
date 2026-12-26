@@ -583,28 +583,6 @@
     return modal;
   }
 
-  // Telefon fotoğrafları 5 MB'ı aşabilir: yüklemeden önce en fazla 512 px'e küçült
-  async function resizeImage(file, max = 512, fallback = 'image/jpeg') {
-    const url = URL.createObjectURL(file);
-    try {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      const encode = type => new Promise(res => canvas.toBlob(res, type, 0.85));
-      let blob = await encode('image/webp');
-      if (blob && blob.type !== 'image/webp') blob = await encode(fallback); // WebP üretemeyen tarayıcı PNG döndürür
-      if (!blob) throw new Error('toBlob');
-      return new File([blob], `foto.${blob.type.split('/')[1]}`, { type: blob.type });
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
   /* ==================== OKUNMAMIŞ ROZETLERİ ==================== */
 
   // Son okuma zamanı kullanıcı başına, sunucunun `created` değeriyle tutulur (cihaz saati değil)
@@ -2263,8 +2241,12 @@
       photoStatus.textContent = 'Fotoğraf hazırlanıyor...';
       photoBar.classList.remove('hidden');
       try {
-        const small = await resizeImage(file, 1600);
+        const small = await editPhoto(file, { max: 1600 });
         if (!alive()) return;
+        if (!small) {
+          clearPhoto();
+          return;
+        }
         pendingFile = small;
         photoPreview.src = URL.createObjectURL(small);
         photoStatus.textContent = 'Fotoğraf hazır, istersen açıklama yaz';
@@ -2448,17 +2430,20 @@
       stickerAdd.disabled = true;
       stickerAdd.textContent = 'Ekleniyor...';
       try {
-        // GIF ve WebP hareketli olabilir: tuvalden geçirilirse tek kare kalır
-        const asIs = file.type === 'image/gif' || file.type === 'image/webp';
+        // Hareketli GIF ve WebP düzenlenirse tek kare kalır: olduğu gibi eklenir
+        const head = new Uint8Array(await file.slice(0, 21).arrayBuffer());
+        const asIs = file.type === 'image/gif'
+          || (file.type === 'image/webp' && head[15] === 0x58 && Boolean(head[20] & 2)); // VP8X başlığındaki animasyon biti
         let out = file;
         if (!asIs) {
           try {
-            out = await resizeImage(file, 512, 'image/png');
+            out = await editPhoto(file, { max: 512, fallback: 'image/png' });
           } catch (err) {
             setStatusMsg(msgBar, 'Bu resim açılamadı. PNG, JPEG, WebP veya GIF seç.', 'error');
             return;
           }
         }
+        if (!out) return;
         if (out.size > STICKER_MAX) {
           setStatusMsg(msgBar, `Sticker en fazla 1 MB olabilir (${asIs ? 'seçtiğin dosya' : 'küçültülmüş hali'} ${(Math.ceil(out.size / 104857.6) / 10).toFixed(1).replace('.', ',')} MB). Daha küçük bir resim seç.`, 'error');
           return;
@@ -3291,6 +3276,8 @@
 
       const me = currentUser();
 
+      const profileBtn = u => `<button class="btn btn-secondary btn-sm" data-u-profile="${escapeHTML(u.id)}" aria-label="${escapeHTML(u.name || 'İsimsiz')} profilini aç">Profil</button>`;
+
       const pendingHTML = pending.length === 0
         ? `<div class="social-empty">Onay bekleyen kullanıcı yok.</div>`
         : pending.map(u => `
@@ -3301,6 +3288,7 @@
                 <span class="admin-row-sub">Kayıt: ${escapeHTML(formatDateTR(u.created))}</span>
               </div>
               <div class="admin-row-actions">
+                ${profileBtn(u)}
                 <button class="btn btn-primary btn-sm" data-u-approve="${escapeHTML(u.id)}">Onayla</button>
                 <button class="btn btn-danger btn-sm" data-u-delete="${escapeHTML(u.id)}" data-u-name="${escapeHTML(u.name || 'Kullanıcı')}">Sil</button>
               </div>
@@ -3329,6 +3317,7 @@
                   ${u.email ? `<span class="admin-row-sub">${escapeHTML(u.email)}</span>` : ''}
                 </div>
                 <div class="admin-row-actions">
+                  ${profileBtn(u)}
                   ${isSelf ? `<span class="admin-row-sub">Kendi hesabın</span>` : (toggleBtn + unapproveBtn || '<span class="admin-row-sub">Yalnız kurucu değiştirebilir</span>')}
                 </div>
               </div>
@@ -3345,6 +3334,10 @@
           <div class="admin-list">${membersHTML}</div>
         </div>
       `;
+
+      content.querySelectorAll('[data-u-profile]').forEach(btn => {
+        btn.addEventListener('click', () => openProfileCard(btn.dataset.uProfile));
+      });
 
       content.querySelectorAll('[data-u-approve]').forEach(btn => {
         btn.addEventListener('click', async () => {
@@ -3846,10 +3839,12 @@
     const Push = pushEklentisi();
     if (!Push) return;
     const uyar = err => console.warn('Bildirim:', err);
-    Push.addListener('registration', ({ value }) => {
+    Push.addListener('registration', async ({ value }) => {
+      // Sunucu, sohbet bildirimini uygulama sürümüne göre biçimlendirir
+      const { build } = (await window.Capacitor.Plugins.App?.getInfo().catch(uyar)) || {};
       if (!isApproved()) return;
       const uid = currentUser().id;
-      pb.send('/api/agaflix/push-token', { method: 'POST', body: { token: value } })
+      pb.send('/api/agaflix/push-token', { method: 'POST', body: { token: value, build: Number(build) || 0 } })
         .then(() => { pushKayitli = uid; renderPushDurum(); })
         .catch(uyar);
     });
@@ -4066,7 +4061,6 @@
     loadContentFromServer,
     avatarHTML,
     openSheet,
-    closeSocialModal,
-    resizeImage
+    closeSocialModal
   };
 })();

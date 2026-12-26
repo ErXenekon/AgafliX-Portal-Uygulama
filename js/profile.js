@@ -3,7 +3,7 @@
 // ============================================================
 
 {
-  const { pb, escapeHTML, safeUrl, setStatusMsg, formatError, avatarHTML, openSheet, closeSocialModal, resizeImage } = window.AgafliXAdmin;
+  const { pb, escapeHTML, safeUrl, setStatusMsg, formatError, avatarHTML, openSheet, closeSocialModal } = window.AgafliXAdmin;
 
   // Anahtarlar sunucudaki select değerleriyle aynı (sunucu/pb_migrations/1766301600)
   const EFFECTS = { alev: 'Alev', elektrik: 'Elektrik', kar: 'Kar', yildiz: 'Yıldızlar', sakura: 'Sakura', neon: 'Neon' };
@@ -464,7 +464,9 @@
           setStatusMsg(msg, 'Hareketli resim için sunucunun güncellenmesi gerekiyor.', 'error');
           return;
         }
-        files[field] = gif ? file : await resizeImage(file, field === 'avatar' ? 512 : 1200);
+        const ready = gif ? file : await editPhoto(file, field === 'avatar' ? { max: 512, ratio: 1, round: true } : { max: 1200, ratio: 2.5 });
+        if (!ready) return;
+        files[field] = ready;
         src[field] = URL.createObjectURL(files[field]);
         objectUrls.push(src[field]);
         preview();
