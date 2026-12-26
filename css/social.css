@@ -1827,15 +1827,15 @@
 .photo-edit[open] { display: flex; flex-direction: column; }
 .photo-edit::backdrop { background: rgba(0, 0, 0, 0.8); }
 .photo-edit [hidden] { display: none; }
-.photo-edit-stage { flex: 1 0 110px; min-height: 0; padding: 16px; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: #000; }
-.photo-edit-stage canvas { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; cursor: grab; touch-action: none; border-radius: 4px; }
-.photo-edit-stage canvas:active { cursor: grabbing; }
+/* Yan boşluk: Android'in kenardan geri hareketi kırpma tutamağıyla karışmasın */
+.photo-edit-stage { flex: 1 0 110px; min-height: 0; padding: 16px 36px; touch-action: none; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: #000; }
+.photo-edit-stage canvas { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; touch-action: none; }
 .photo-edit-stage canvas[data-mode="draw"] { cursor: crosshair; }
-.photo-edit-stage canvas.round { border-radius: 50%; }
+.photo-edit-stage canvas.round:not([data-mode="crop"]) { border-radius: 50%; }
 .photo-edit-stage canvas:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
 .photo-edit-tools { display: grid; gap: 12px; padding: 14px 16px 16px; }
 .photo-edit-ratios, .photo-edit-row { display: flex; align-items: center; gap: 8px; }
-.photo-edit-ratios .btn { flex: 1; padding-inline: 4px; }
+.photo-edit-ratios .btn, .photo-edit [data-rotate], .photo-edit [data-reset] { flex: 1; justify-content: center; padding-inline: 4px; }
 .photo-edit-colors { display: flex; justify-content: space-between; }
 .photo-edit-colors button { flex: 1; height: 44px; display: grid; place-items: center; }
 .photo-edit-colors button::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); border: 2px solid var(--bg-surface); box-shadow: 0 0 0 1px var(--text-dim); }

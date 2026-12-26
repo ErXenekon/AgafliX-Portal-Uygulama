@@ -1,10 +1,11 @@
-// Fotoğraf düzenleme penceresi: kırpma, yakınlaştırma, döndürme, çizim, yazı. Sohbet, sticker, avatar ve kapak ortak kullanır.
+// Fotoğraf düzenleme penceresi: kırpma, döndürme, çizim, yazı. Sohbet, sticker, avatar ve kapak ortak kullanır.
 {
-  const RATIOS = { Orijinal: 0, Kare: 1, '4:5': 4 / 5, '16:9': 16 / 9 };
+  const GRAB = 28; // kırpma kenarı bu kadar ekran pikseli yakından tutulur
+  const RATIOS = { Serbest: 0, Kare: 1, '4:5': 4 / 5, '16:9': 16 / 9 };
   const COLORS = { Beyaz: '#ffffff', Siyah: '#000000', Kırmızı: '#ff3b30', Sarı: '#ffd426', Yeşil: '#34c759', Mavi: '#2f8cff', Pembe: '#ff4fa3' };
-  // Kaydırıcı her sekmede başka şeyi ayarlar. Kalınlık ve boyut, kırpma genişliğinin yüzdesidir
+  // Kalınlık ve boyut, kırpma genişliğinin yüzdesidir
   const MODES = {
-    crop: { tab: 'Kırp', label: 'Yakınlaştır', min: 1, max: 4 },
+    crop: { tab: 'Kırp' },
     draw: { tab: 'Çiz', label: 'Kalınlık', min: 0.5, max: 8 },
     text: { tab: 'Yazı', label: 'Boyut', min: 4, max: 30 }
   };
@@ -87,7 +88,7 @@
       dialog.className = 'photo-edit';
       dialog.setAttribute('aria-label', 'Fotoğrafı düzenle');
       dialog.innerHTML = `
-        <div class="photo-edit-stage"><canvas tabindex="0" role="img" class="${round ? 'round' : ''}" aria-label="Önizleme. Ok tuşlarıyla kaydır."></canvas></div>
+        <div class="photo-edit-stage"><canvas tabindex="0" role="img" class="${round ? 'round' : ''}" aria-label="Önizleme. Ok tuşları taşır, artı ve eksi kırpma alanını büyütüp küçültür."></canvas></div>
         <div class="photo-edit-tools">
           <div class="photo-edit-ratios" role="group" aria-label="Araç">${Object.entries(MODES).map(([key, m]) =>
             `<button type="button" class="btn btn-secondary btn-sm" data-mode="${key}" aria-pressed="${key === 'crop'}">${m.tab}</button>`).join('')}</div>
@@ -100,8 +101,9 @@
             <button type="button" class="btn btn-secondary btn-sm" data-new>+ Yeni</button>
           </div>
           <div class="photo-edit-row">
-            <label><span></span><input type="range" step="0.01" /></label>
             <button type="button" class="btn btn-secondary btn-sm" data-for="crop" data-rotate>↻ Döndür</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-for="crop" data-reset>Sıfırla</button>
+            <label data-for="draw text" hidden><span></span><input type="range" step="0.01" /></label>
             <button type="button" class="btn btn-secondary btn-sm" data-for="draw text" data-undo hidden>↶ Geri al</button>
           </div>
           <div class="photo-edit-row">
@@ -109,43 +111,134 @@
             <button type="button" class="btn btn-primary" data-done>Bitti</button>
           </div>
         </div>`;
+      const stage = dialog.querySelector('.photo-edit-stage');
       const view = dialog.querySelector('canvas');
       const slider = dialog.querySelector('[type="range"]');
       const textInput = dialog.querySelector('[type="text"]');
-      let aspect = ratio || 0, turns = 0, zoom = 1, x = 0, y = 0; // x, y: kırpma merkezinin resim merkezine uzaklığı
+      // Kırpma alanı, döndürülmüş resmin pikselleriyle. x, y: merkezinin resim merkezine uzaklığı
+      let aspect = ratio || 0, turns = 0, x = 0, y = 0, cw = nw, ch = nh;
       // Çizim ve yazılar döndürülmemiş resmin pikselleriyle tutulur: kırpma ve döndürme onları da taşır
       const marks = [];
-      let mode = 'crop', color = COLORS.Beyaz, pen = 1.5, textSize = 10, selected = null, stroke = null;
+      let mode = 'crop', color = COLORS.Beyaz, pen = 1.5, textSize = 10, selected = null, stroke = null, grab = null;
 
-      // Kırpma alanı, resmin kendi pikselleriyle
-      const crop = () => {
-        const [w, h] = turns % 2 ? [nh, nw] : [nw, nh];
-        const a = aspect || w / h;
-        const cw = Math.min(w, h * a) / zoom;
-        return { w, h, a, cw, ch: cw / a };
+      const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+      const imageSize = () => (turns % 2 ? [nh, nw] : [nw, nh]);
+      // Kırp sekmesi resmin tamamını, diğerleri kırpılmış hâlini gösterir
+      const frame = () => {
+        if (mode !== 'crop') return { fx: x, fy: y, fw: cw, fh: ch };
+        const [fw, fh] = imageSize();
+        return { fx: 0, fy: 0, fw, fh };
       };
-      const draw = (canvas, src, cw) => {
+      const sourcePx = () => frame().fw / view.clientWidth; // bir ekran pikseli kaç resim pikseli
+      const fit = () => { // orana uyan en büyük alan
+        const [w, h] = imageSize();
+        cw = aspect ? Math.min(w, h * aspect) : w;
+        ch = aspect ? cw / aspect : h;
+      };
+      const moveCrop = (nx, ny) => {
+        const [w, h] = imageSize();
+        x = clamp(nx, (cw - w) / 2, (w - cw) / 2);
+        y = clamp(ny, (ch - h) / 2, (h - ch) / 2);
+      };
+      const scaleCrop = f => {
+        const [w, h] = imageSize();
+        const s = Math.min(w / cw, h / ch, Math.max(f, GRAB * 2 * sourcePx() / Math.min(cw, ch)));
+        cw *= s;
+        ch *= s;
+        moveCrop(x, y);
+      };
+      // g: tutulan kenar (hx, hy: -1, 0, 1) ve başlangıçtaki alan. Karşı kenar yerinde kalır
+      const resizeCrop = (g, dx, dy) => {
+        const [w, h] = imageSize();
+        const min = GRAB * 2 * sourcePx();
+        const ax = g.x - g.hx * g.cw / 2, ay = g.y - g.hy * g.ch / 2;
+        let maxW = g.hx ? w / 2 - g.hx * ax : w - 2 * Math.abs(g.x);
+        const maxH = g.hy ? h / 2 - g.hy * ay : h - 2 * Math.abs(g.y);
+        cw = g.cw + g.hx * dx;
+        ch = g.ch + g.hy * dy;
+        if (aspect) {
+          maxW = Math.min(maxW, maxH * aspect);
+          if (!g.hx) cw = ch * aspect;
+          else if (g.hy) cw = Math.max(cw, ch * aspect);
+        }
+        cw = Math.min(maxW, Math.max(min, cw));
+        ch = aspect ? cw / aspect : Math.min(maxH, Math.max(min, ch));
+        x = ax + g.hx * cw / 2;
+        y = ay + g.hy * ch / 2;
+      };
+      const grabAt = e => {
+        const r = view.getBoundingClientRect(), px = sourcePx();
+        const side = (d, size) => { // 0: orta, ±1: kenar, null: uzak
+          const edge = size / 2 / px, inner = Math.min(GRAB, edge * 2 / 3); // küçük alanda da ortası taşımaya kalsın
+          return Math.abs(d) > edge + GRAB ? null : Math.abs(d) < edge - inner ? 0 : Math.sign(d);
+        };
+        const hx = side(e.clientX - r.left - r.width / 2 - x / px, cw), hy = side(e.clientY - r.top - r.height / 2 - y / px, ch);
+        return hx === null || hy === null ? null : { hx, hy, x, y, cw, ch, clientX: e.clientX, clientY: e.clientY };
+      };
+
+      const draw = (canvas, src, { fx, fy, fw }) => {
         const ctx = canvas.getContext('2d');
         ctx.translate(canvas.width / 2, canvas.height / 2);
-        ctx.scale(canvas.width / cw, canvas.width / cw);
-        ctx.translate(-x, -y);
+        ctx.scale(canvas.width / fw, canvas.width / fw);
+        ctx.translate(-fx, -fy);
+        ctx.save();
         ctx.rotate(turns * Math.PI / 2);
         ctx.drawImage(src, -nw / 2, -nh / 2, nw, nh);
         marks.forEach(m => drawMark(ctx, m));
+        ctx.restore();
+        return ctx;
+      };
+      const paintCrop = (ctx, w, h) => {
+        const px = sourcePx(), l = x - cw / 2, t = y - ch / 2;
+        ctx.beginPath();
+        ctx.rect(-w / 2, -h / 2, w, h);
+        if (round) ctx.ellipse(x, y, cw / 2, ch / 2, 0, 0, Math.PI * 2);
+        else ctx.rect(l, t, cw, ch);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+        ctx.fill('evenodd');
+        ctx.beginPath();
+        [1 / 3, 2 / 3].forEach(p => {
+          ctx.moveTo(l + cw * p, t);
+          ctx.lineTo(l + cw * p, t + ch);
+          ctx.moveTo(l, t + ch * p);
+          ctx.lineTo(l + cw, t + ch * p);
+        });
+        ctx.rect(l, t, cw, ch);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = px;
+        ctx.stroke();
+        // Köşe ve kenar tutamakları, resmin kenarında kesilmesin diye içeride
+        const o = 2 * px, len = Math.min(22 * px, cw / 4, ch / 4);
+        ctx.beginPath();
+        [-1, 1].forEach(sx => {
+          const ex = x + sx * (cw / 2 - o);
+          [-1, 1].forEach(sy => {
+            const ey = y + sy * (ch / 2 - o);
+            ctx.moveTo(ex - sx * len, ey);
+            ctx.lineTo(ex, ey);
+            ctx.lineTo(ex, ey - sy * len);
+          });
+          ctx.moveTo(ex, y - len / 2);
+          ctx.lineTo(ex, y + len / 2);
+          ctx.moveTo(x - len / 2, y + sx * (ch / 2 - o));
+          ctx.lineTo(x + len / 2, y + sx * (ch / 2 - o));
+        });
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 4 * px;
+        ctx.stroke();
       };
       const paint = () => {
-        zoom = Math.min(MODES.crop.max, Math.max(1, zoom));
-        const { w, h, a, cw, ch } = crop();
-        x = Math.max((cw - w) / 2, Math.min((w - cw) / 2, x));
-        y = Math.max((ch - h) / 2, Math.min((h - ch) / 2, y));
-        slider.value = mode === 'crop' ? zoom : mode === 'draw' ? pen : selected ? selected.size / cw * 100 : textSize;
+        const f = frame(), a = f.fw / f.fh;
+        slider.value = mode === 'draw' ? pen : selected ? selected.size / cw * 100 : textSize;
         dialog.querySelector('[data-undo]').disabled = !marks.length;
-        view.width = Math.round(a >= 1 ? 1000 : 1000 * a); // boyut ataması tuvali de temizler
-        view.height = Math.round(view.width / a);
-        draw(view, small, cw);
+        view.width = Math.max(1, Math.round(a >= 1 ? 1000 : 1000 * a)); // boyut ataması tuvali de temizler
+        view.height = Math.max(1, Math.round(view.width / a));
+        const ctx = draw(view, small, f);
+        if (mode === 'crop') paintCrop(ctx, f.fw, f.fh);
         if (mode === 'text' && selected) { // seçim çerçevesi yalnız önizlemede
-          const ctx = view.getContext('2d'), pad = cw * 0.015;
+          const pad = cw * 0.015;
           const [w2, h2] = selected.box.map(v => v + pad);
+          ctx.rotate(turns * Math.PI / 2);
           ctx.translate(selected.x, selected.y);
           ctx.rotate(-selected.turns * Math.PI / 2);
           ctx.strokeStyle = COLORS.Sarı;
@@ -154,23 +247,18 @@
           ctx.strokeRect(-w2, -h2, w2 * 2, h2 * 2);
         }
       };
-      const sourcePx = () => crop().cw / view.clientWidth; // bir ekran pikseli kaç resim pikseli
-      const pan = (dx, dy) => {
-        x -= dx * sourcePx();
-        y -= dy * sourcePx();
-      };
       const pointOf = e => {
         const r = view.getBoundingClientRect(), px = sourcePx();
         return turned([x + (e.clientX - r.left - r.width / 2) * px, y + (e.clientY - r.top - r.height / 2) * px], -turns);
       };
       const clampText = size => {
-        const unit = crop().cw / 100;
-        return Math.max(MODES.text.min * unit, Math.min(MODES.text.max * unit, size));
+        const unit = cw / 100;
+        return clamp(size, MODES.text.min * unit, MODES.text.max * unit);
       };
       const moveText = (dx, dy) => {
         const [mx, my] = turned([dx * sourcePx(), dy * sourcePx()], -turns);
-        selected.x = Math.max(-nw / 2, Math.min(nw / 2, selected.x + mx));
-        selected.y = Math.max(-nh / 2, Math.min(nh / 2, selected.y + my));
+        selected.x = clamp(selected.x + mx, -nw / 2, nw / 2);
+        selected.y = clamp(selected.y + my, -nh / 2, nh / 2);
       };
       const textAt = p => marks.findLast(m => {
         if (!m.text) return false;
@@ -189,10 +277,12 @@
       };
       const setMode = next => {
         mode = next;
-        const { label, min, max: top } = MODES[mode];
         select(null);
-        Object.assign(slider, { min, max: top });
-        slider.previousElementSibling.textContent = label;
+        if (mode !== 'crop') {
+          const { label, min, max: top } = MODES[mode];
+          Object.assign(slider, { min, max: top });
+          slider.previousElementSibling.textContent = label;
+        }
         view.dataset.mode = mode;
         dialog.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
         dialog.querySelectorAll('[data-for]').forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(mode); });
@@ -200,17 +290,20 @@
       };
 
       const pointers = new Map();
-      view.addEventListener('pointerdown', e => {
-        view.setPointerCapture(e.pointerId);
+      // Sahnede dinlenir: çerçeve resmin kenarındayken parmak dışarıda da kalabilir
+      stage.addEventListener('pointerdown', e => {
+        if (mode !== 'crop' && e.target !== view) return;
+        stage.setPointerCapture(e.pointerId);
         pointers.set(e.pointerId, e);
+        grab = mode === 'crop' && pointers.size === 1 ? grabAt(e) : null;
         if (pointers.size > 1) return;
         const p = pointOf(e);
-        if (mode === 'draw') marks.push(stroke = { points: [p], color, size: pen * crop().cw / 100 });
+        if (mode === 'draw') marks.push(stroke = { points: [p], color, size: pen * cw / 100 });
         else if (mode === 'text') select(textAt(p));
         else return;
         paint();
       });
-      view.addEventListener('pointermove', e => {
+      stage.addEventListener('pointermove', e => {
         const old = pointers.get(e.pointerId);
         if (!old) return;
         const dx = (e.clientX - old.clientX) / pointers.size, dy = (e.clientY - old.clientY) / pointers.size;
@@ -218,8 +311,12 @@
         const dist = p => Math.max(1, Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY));
         const pinch = other ? dist(e) / dist(old) : 1;
         if (mode === 'crop') {
-          pan(dx, dy);
-          zoom *= pinch;
+          if (other) scaleCrop(1 / pinch);
+          else if (grab) {
+            const mx = (e.clientX - grab.clientX) * sourcePx(), my = (e.clientY - grab.clientY) * sourcePx();
+            if (grab.hx || grab.hy) resizeCrop(grab, mx, my);
+            else moveCrop(grab.x + mx, grab.y + my);
+          }
         } else if (mode === 'text' && selected) {
           moveText(dx, dy);
           selected.size = clampText(selected.size * pinch);
@@ -227,31 +324,37 @@
         pointers.set(e.pointerId, e);
         paint();
       });
-      ['pointerup', 'pointercancel'].forEach(t => view.addEventListener(t, e => {
+      ['pointerup', 'pointercancel'].forEach(t => stage.addEventListener(t, e => {
         pointers.delete(e.pointerId);
+        grab = null;
         if (!pointers.size) stroke = null;
       }));
       view.addEventListener('wheel', e => {
         e.preventDefault();
         if (mode !== 'crop') return;
-        zoom *= Math.exp(-e.deltaY / 500);
+        scaleCrop(Math.exp(e.deltaY / 500));
         paint();
       }, { passive: false });
       view.addEventListener('keydown', e => {
+        const scale = mode === 'crop' && { '+': 1.1, '-': 1 / 1.1 }[e.key];
+        if (scale) {
+          scaleCrop(scale);
+          paint();
+          return;
+        }
         const move = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
         if (!move || mode === 'draw' || (mode === 'text' && !selected)) return;
         e.preventDefault();
         if (mode === 'text') moveText(...move);
-        else pan(-move[0], -move[1]);
+        else moveCrop(x + move[0] * sourcePx(), y + move[1] * sourcePx());
         paint();
       });
       slider.addEventListener('input', () => {
         const v = Number(slider.value);
-        if (mode === 'crop') zoom = v;
-        else if (mode === 'draw') pen = v;
+        if (mode === 'draw') pen = v;
         else {
           textSize = v;
-          if (selected) selected.size = v * crop().cw / 100;
+          if (selected) selected.size = v * cw / 100;
         }
         paint();
       });
@@ -262,7 +365,6 @@
           selected = null;
         } else if (selected) selected.text = text;
         else {
-          const { cw } = crop();
           const [mx, my] = turned([x, y], -turns);
           marks.push(selected = { text, color, x: mx, y: my, turns, size: textSize * cw / 100, width: cw * 0.9 });
         }
@@ -273,6 +375,7 @@
 
       document.body.append(dialog);
       dialog.showModal();
+      fit();
       setMode('crop');
       const ok = await new Promise(resolve => {
         dialog.addEventListener('close', () => resolve(false));
@@ -283,7 +386,16 @@
           else if (btn.hasAttribute('data-cancel')) resolve(false);
           else if (btn.hasAttribute('data-rotate')) {
             turns = (turns + 1) % 4;
-            [x, y] = [-y, x];
+            [x, y, cw, ch] = [-y, x, ch, cw];
+            if (aspect && Math.abs(cw / ch - aspect) > 0.001) {
+              fit();
+              moveCrop(x, y);
+            }
+            paint();
+          } else if (btn.hasAttribute('data-reset')) {
+            turns = 0;
+            fit();
+            moveCrop(0, 0);
             paint();
           } else if (btn.dataset.mode) setMode(btn.dataset.mode);
           else if (btn.dataset.color) {
@@ -300,6 +412,10 @@
             textInput.focus();
           } else {
             aspect = RATIOS[btn.dataset.ratio];
+            if (aspect) { // Serbest, eldeki alanı korur
+              fit();
+              moveCrop(x, y);
+            }
             dialog.querySelectorAll('[data-ratio]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
             paint();
           }
@@ -307,10 +423,9 @@
       }).finally(() => dialog.remove());
       if (!ok) return null;
 
-      const { a, cw } = crop();
-      const width = Math.min(cw, a >= 1 ? max : max * a); // küçük resim büyütülmez
-      const out = canvasOf(width, width / a);
-      draw(out, img, cw);
+      const width = Math.min(cw, max * Math.min(1, cw / ch)); // küçük resim büyütülmez
+      const out = canvasOf(width, width * ch / cw);
+      draw(out, img, { fx: x, fy: y, fw: cw });
       return await encode(out, fallback);
     } finally {
       URL.revokeObjectURL(url);
